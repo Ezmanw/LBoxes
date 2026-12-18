@@ -192,6 +192,9 @@ impl Theme {
             self.accent = a;
             let lum = 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2];
             self.on_accent = if lum > 0.62 { [0.0, 0.0, 0.0, 0.9] } else { [1.0, 1.0, 1.0, 1.0] };
+            if self.platform == Platform::Material3 {
+                self.apply_m3_seed(a);
+            }
         }
         if let Some(c) = p1 {
             self.players[0] = c;
@@ -211,6 +214,45 @@ impl Theme {
         }
         self
     }
+    /// Material You: regenerate the whole tonal palette from a seed colour (the accent), as Android's
+    /// dynamic colour does, instead of leaving the baseline purple surfaces under a different accent.
+    fn apply_m3_seed(&mut self, seed: Color) {
+        let (h, sat, _) = rgb_to_hsl(seed);
+        let d = self.dark;
+        let chroma = sat.clamp(0.0, 0.75);
+        let t = |s: f32, l: f32| hsl_to_rgb(h, (s * (0.35 + chroma)).clamp(0.0, 1.0), l);
+        if d {
+            self.bg = t(0.40, 0.08);
+            self.header = self.bg;
+            self.surface = t(0.35, 0.13);
+            self.control = t(0.32, 0.17);
+            self.tonal = t(0.40, 0.30);
+            self.on_tonal = t(0.90, 0.91);
+            self.outline = t(0.12, 0.58);
+            self.text = t(0.20, 0.91);
+            self.text2 = t(0.18, 0.80);
+            self.accent = hsl_to_rgb(h, (0.35 + chroma * 0.6).clamp(0.0, 0.9), 0.78);
+            self.on_accent = t(0.9, 0.20);
+        } else {
+            self.bg = t(1.0, 0.985);
+            self.header = self.bg;
+            self.surface = t(0.55, 0.95);
+            self.control = t(0.45, 0.92);
+            self.tonal = t(0.70, 0.90);
+            self.on_tonal = t(0.60, 0.14);
+            self.outline = t(0.12, 0.47);
+            self.text = t(0.15, 0.12);
+            self.text2 = t(0.15, 0.30);
+            self.accent = hsl_to_rgb(h, (0.30 + chroma * 0.6).clamp(0.0, 0.85), 0.36);
+            self.on_accent = [1.0, 1.0, 1.0, 1.0];
+        }
+        // players follow the seed: primary + a tertiary a little way round the colour wheel
+        self.players[0] = self.accent;
+        let ter = (h + 0.14).fract();
+        self.players[1] = if d { hsl_to_rgb(ter, 0.55, 0.80) } else { hsl_to_rgb(ter, 0.45, 0.38) };
+        self.groove = if d { [1.0, 1.0, 1.0, 0.10] } else { [0.0, 0.0, 0.0, 0.10] };
+    }
+
     pub fn is_glass(&self) -> bool {
         self.platform == Platform::Apple
     }
@@ -253,4 +295,36 @@ pub fn system_dark() -> Option<bool> {
     {
         None
     }
+}
+
+fn rgb_to_hsl(c: Color) -> (f32, f32, f32) {
+    let (r, g, b) = (c[0], c[1], c[2]);
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let l = (mx + mn) * 0.5;
+    if (mx - mn).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = mx - mn;
+    let s = if l > 0.5 { d / (2.0 - mx - mn) } else { d / (mx + mn) };
+    let h = if mx == r { ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0 } else if mx == g { ((b - r) / d + 2.0) / 6.0 } else { ((r - g) / d + 4.0) / 6.0 };
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color {
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let f = |mut t: f32| {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0), 1.0]
 }
