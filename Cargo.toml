@@ -20,7 +20,8 @@ codegen-units = 1
 strip = true
 
 [package.metadata.android]
-package_name = "app.lboxes.dotsandboxes"
+# cargo-quad-apk makes the Java launcher load lib<LAST SEGMENT>.so, so the last segment must equal the crate name.
+package_name = "app.dotsandboxes.lboxes"
 label = "Dots and Boxes"
 assets = "assets"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
