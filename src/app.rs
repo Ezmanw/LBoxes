@@ -850,7 +850,7 @@ impl App {
         let a = self.settings_a.x.clamp(0.0, 1.0);
         let cx = wu * 0.5;
         let glass = th.is_glass();
-        let h = (if glass { 508.0f32 } else { 466.0f32 }).min(hu - 16.0);
+        let h = (if glass { 524.0f32 } else { 482.0f32 }).min(hu - 16.0);
         let cy = hu * 0.5;
         let top = cy - h * 0.5;
         let w = 360.0f32.min(wu - 16.0);

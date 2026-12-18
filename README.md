@@ -21,7 +21,7 @@ looks like a native app of that platform instead.
 * **Glass controls:** the switch thumb pops out and can be dragged; the slider thumb becomes a magnifying lens over the real
   track, so the green fill is seen *through* the glass.
 * **Game:** 3×3 to 6×6 boards, vs computer (Easy / Medium / Hard; Hard solves the endgame exactly) or pass-and-play, undo,
-  a game-over sheet. Your choices are remembered between launches.
+  a game-over sheet. Your choices are remembered between launches (app-data folder on desktop and phones, `localStorage` on the web).
 
 ## Controls
 Mouse or touch to play. **Arrows / WASD** or **right-drag** tilt (desktops have no gyro); **Space** or the ⌁ button shakes;
@@ -53,8 +53,7 @@ release. It checks out Lglass next to this repo (same branch name if it exists, 
 ## Status
 Run and checked: Linux (software GL), headless Chromium on WebGL1, the Android x86_64 emulator, the game logic (rules, AI,
 undo, settings, themes) under `cargo test`. Built in CI but not run on hardware: Windows, macOS, iOS, and the arm64 Android
-libraries. The mobile sensor bridges, and the iOS safe-area (notch), are the least tested parts. The web build does not
-persist settings yet.
+libraries. The mobile sensor bridges, and the iOS safe-area (notch), are the least tested parts.
 
 ## Screens
 | | |

@@ -1,5 +1,5 @@
 //! Tiny persistent key=value store for settings, in each platform's own app-data folder.
-//! (The web build has no filesystem, so it simply does not persist.)
+//! The web build uses the browser's localStorage through the JS plugin in web/index.html.
 
 #[cfg(not(target_arch = "wasm32"))]
 fn path() -> Option<std::path::PathBuf> {
@@ -20,6 +20,15 @@ fn path() -> Option<std::path::PathBuf> {
     Some(dir.join("settings.txt"))
 }
 
+#[cfg(target_arch = "wasm32")]
+#[link(wasm_import_module = "env")]
+extern "C" {
+    fn lboxes_ls_set(key: *const u8, key_len: usize, val: *const u8, val_len: usize);
+    fn lboxes_ls_get(key: *const u8, key_len: usize, out: *mut u8, cap: usize) -> isize;
+}
+#[cfg(target_arch = "wasm32")]
+const KEY: &str = "lboxes.settings";
+
 pub fn load() -> Option<String> {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -27,7 +36,14 @@ pub fn load() -> Option<String> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        None
+        let mut buf = vec![0u8; 4096];
+        // SAFETY: the JS side writes at most `cap` bytes and returns how many it wrote (or < 0).
+        let n = unsafe { lboxes_ls_get(KEY.as_ptr(), KEY.len(), buf.as_mut_ptr(), buf.len()) };
+        if n < 0 {
+            return None;
+        }
+        buf.truncate(n as usize);
+        String::from_utf8(buf).ok()
     }
 }
 
@@ -41,7 +57,10 @@ pub fn save(text: &str) {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = text;
+    // SAFETY: pointers/lengths describe live slices; JS copies the bytes out immediately.
+    unsafe {
+        lboxes_ls_set(KEY.as_ptr(), KEY.len(), text.as_ptr(), text.len());
+    }
 }
 
 /// Parse `key=value` lines.

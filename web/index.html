@@ -23,7 +23,24 @@
 // Device motion → game: gravity (line droop) + shakes (launch). iOS needs a permission tap.
 miniquad_add_plugin({
   name: "lboxes_motion", version: "0.1.0",
-  register_plugin: function (importObject) {},
+  register_plugin: function (importObject) {
+    // localStorage bridge used by the game to remember settings between visits
+    var dec = new TextDecoder(), enc = new TextEncoder();
+    var str = function (p, n) { return dec.decode(new Uint8Array(wasm_memory.buffer, p, n)); };
+    importObject.env.lboxes_ls_set = function (kp, kl, vp, vl) {
+      try { localStorage.setItem(str(kp, kl), str(vp, vl)); } catch (e) {}
+    };
+    importObject.env.lboxes_ls_get = function (kp, kl, out, cap) {
+      try {
+        var v = localStorage.getItem(str(kp, kl));
+        if (v === null) return -1;
+        var b = enc.encode(v);
+        if (b.length > cap) return -2;
+        new Uint8Array(wasm_memory.buffer, out, b.length).set(b);
+        return b.length;
+      } catch (e) { return -1; }
+    };
+  },
   on_init: function () {
     var ua = navigator.userAgent.toLowerCase();
     var plat = /android/.test(ua) ? 4 : /iphone|ipad|ipod|macintosh|mac os/.test(ua) ? 1 : /windows/.test(ua) ? 2 : 3;
