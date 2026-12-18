@@ -391,26 +391,9 @@ impl App {
     }
 
     fn panel(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, a: f32) {
-        let s = self.ui.s;
-        let th = self.ui.th;
-        let r = match th.platform {
-            Platform::Apple => th.panel_r,
-            _ => th.panel_r,
-        };
         self.ui.a = a;
         self.ui.oy = (1.0 - a) * 36.0;
-        let shape = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(cx), self.ui.gy(cy), w * s, h * s, r * s) } else { Shape::rect(self.ui.gx(cx), self.ui.gy(cy), w * s, h * s, r * s) };
-        // Sheets use the heavier "regular" glass: strong blur + tint so text stays legible.
-        let mut m = th.mat;
-        m.shadow[0] = (m.shadow[0] * 1.4).min(0.65);
-        m.shadow[2] += 16.0;
-        m.blur = m.blur.max(0.9);
-        let (tc, ta) = if th.dark { ([0.02, 0.07, 0.05], 0.62) } else { ([0.96, 1.0, 0.97], 0.66) };
-        if th.platform == Platform::Apple {
-            m.tint = [tc[0], tc[1], tc[2], ta];
-            m.refraction *= 0.7;
-        }
-        self.ui.glass(layer, Glass::new(shape, m));
+        self.ui.sheet(layer, cx, cy, w, h);
     }
 
     fn build_menu(&mut self, wu: f32, hu: f32) {
@@ -422,11 +405,7 @@ impl App {
         let cell = hg.cell / s;
         let (hcx, hcy) = (hg.ox / s + 1.5 * cell, hg.oy / s + 1.5 * cell);
         let (pw, ph) = (cell * 4.2, cell * 4.2);
-        let sh = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(hcx), self.ui.gy(hcy), pw * s, ph * s, th.panel_r * s) } else { Shape::rect(self.ui.gx(hcx), self.ui.gy(hcy), pw * s, ph * s, th.panel_r * s) };
-        let mut m = th.mat;
-        m.shadow[0] = (m.shadow[0] * 1.2).min(0.6);
-        m.shadow[2] += 12.0;
-        self.ui.glass(0, Glass::new(sh, m));
+        self.ui.card(0, hcx, hcy, pw, ph);
         let (ox, oy) = (self.ui.ox * s, self.ui.oy * s);
         let g2 = Geom { ox: hg.ox + ox, oy: hg.oy + oy, cell: hg.cell };
         self.hero.draw(&mut self.ui, g2, 1, th.players[0], false, None);
@@ -464,25 +443,36 @@ impl App {
         let cx = wu * 0.5;
         let modal = self.setup_a.x > 0.02 || self.settings_a.x > 0.02;
         // board slab
-        let shape = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(bcx), self.ui.gy(bcy), bw * s, bh * s, th.panel_r * s) } else { Shape::rect(self.ui.gx(bcx), self.ui.gy(bcy), bw * s, bh * s, th.panel_r * s) };
-        let mut m = th.mat;
-        m.shadow[0] = (m.shadow[0] * 1.2).min(0.6);
-        m.shadow[2] += 12.0;
-        self.ui.glass(0, Glass::new(shape, m));
-        // top bar
-        let top = 52.0;
-        if self.ui.icon_button(0, "g_back", 36.0, top, 46.0, Icon::Back) {
+        self.ui.card(0, bcx, bcy, bw, bh);
+        let apple = th.is_glass();
+        let top = if apple { 52.0 } else { match th.platform { Platform::Gnome => 23.0, Platform::Fluent => 34.0, _ => 32.0 } };
+        let row_y = if apple { 52.0 } else { 88.0 };
+        if !apple {
+            match th.platform {
+                Platform::Gnome => {
+                    self.ui.rrect(0, wu * 0.5, top, wu, 46.0, 0.0, th.header);
+                    self.ui.rrect(0, wu * 0.5, 46.5, wu, 1.0, 0.0, th.outline);
+                    self.ui.text(0, th.semi(), 15.5, wu * 0.5, top, "Dots & Boxes", th.text, Align::Center);
+                }
+                Platform::Fluent => self.ui.text(0, th.semi(), 19.0, 64.0, top, "Dots & Boxes", th.text, Align::Left),
+                _ => self.ui.text(0, th.font, 22.0, wu * 0.5, top, "Dots & Boxes", th.text, Align::Center),
+            }
+        }
+        let bx = if apple { 36.0 } else { 30.0 };
+        if self.ui.icon_button(0, "g_back", bx, top, 46.0, Icon::Back) {
             self.scene = Scene::Menu;
         }
-        if self.ui.icon_button(0, "g_set", wu - 36.0, top, 46.0, Icon::Gear) {
+        if self.ui.icon_button(0, "g_set", wu - bx, top, 46.0, Icon::Gear) {
             self.settings_a.set(1.0);
         }
-        let cap_w = (wu - 180.0).min(380.0).max(220.0);
+        let cap_w = if apple { (wu - 180.0).min(380.0).max(220.0) } else { (wu - 40.0).min(420.0) };
         let cap_h = 60.0;
-        let sh2 = Shape::pill(self.ui.gx(cx), self.ui.gy(top), cap_w * s, cap_h * s);
-        let mut cm = th.mat;
-        cm.shadow[0] *= 0.8;
-        self.ui.glass(0, Glass::new(sh2, cm));
+        if apple {
+            let sh2 = Shape::pill(self.ui.gx(cx), self.ui.gy(row_y), cap_w * s, cap_h * s);
+            let mut cm = th.mat;
+            cm.blur = 0.2;
+            self.ui.glass(0, Glass::new(sh2, cm));
+        }
         // game borrow
         let (turn, scores, over, names, vs_ai, human) = {
             let g = self.game.as_ref().unwrap();
@@ -492,7 +482,7 @@ impl App {
             let g = self.game.as_mut().unwrap();
             let half = cap_w * 0.5;
             let tx = if turn == 0 { cx - half * 0.5 } else { cx + half * 0.5 };
-            let target = [(tx) * s, (top + self.ui.oy) * s, (half - 6.0) * s, (cap_h - 8.0) * s];
+            let target = [(tx) * s, (row_y + self.ui.oy) * s, (half - 6.0) * s, (cap_h - 8.0) * s];
             if g.bubble.get()[2] < 20.0 {
                 g.bubble.snap(target);
             }
@@ -502,39 +492,63 @@ impl App {
                 p.step(dt);
             }
         }
-        {
+        if apple {
             let g = self.game.as_ref().unwrap();
             let r = g.bubble.get();
             let col = th.players[turn];
             let mut bm = th.mat;
-            bm.tint = [col[0], col[1], col[2], if th.platform == Platform::Apple { 0.42 } else { 0.9 }];
+            bm.tint = [col[0], col[1], col[2], 0.40];
             bm.blur = 0.0;
             let vx = g.bubble.c.x.v;
             let stretch = 1.0 + (vx.abs() * 0.0006).min(0.45);
-            let bs = if over { Shape::pill(r[0], r[1], r[2] * 0.0, r[3] * 0.0) } else { Shape::pill(r[0], r[1], r[2] * stretch, r[3] / stretch.sqrt()) };
+            let bs = Shape::pill(r[0], r[1], r[2] * stretch, r[3] / stretch.sqrt());
             if !over {
                 self.ui.glass(1, Glass::new(bs, bm).press(0.0));
+            }
+        } else {
+            for i in 0..2 {
+                let x = if i == 0 { cx - cap_w * 0.25 } else { cx + cap_w * 0.25 };
+                let w = cap_w * 0.5 - 6.0;
+                let active = turn == i && !over;
+                match th.platform {
+                    Platform::Gnome => {
+                        self.ui.card_rect(1, x, row_y, w, 54.0, 12.0, th.surface, Some((if active { th.accent } else { th.outline }, if active { 2.0 } else { 1.0 })));
+                    }
+                    Platform::Fluent => {
+                        self.ui.card_rect(1, x, row_y, w, 54.0, 8.0, th.surface, Some((th.outline, 1.0)));
+                        if active {
+                            self.ui.rrect(1, x - w * 0.5 + 7.0, row_y, 3.0, 24.0, 1.5, th.accent);
+                        }
+                    }
+                    _ => {
+                        self.ui.card_rect(1, x, row_y, w, 54.0, 16.0, if active { th.tonal } else { th.control }, None);
+                    }
+                }
             }
         }
         for i in 0..2 {
             let x = if i == 0 { cx - cap_w * 0.25 } else { cx + cap_w * 0.25 };
             let pulse = self.game.as_ref().unwrap().pulse[i].x;
             let name = names[i].clone();
-            let on_bubble = turn == i && !over;
-            let col = if on_bubble && th.platform != Platform::Apple { th.on_accent } else { th.text };
-            self.ui.text(1, th.font, 12.5, x, top - 14.0, &name, [col[0], col[1], col[2], 0.8], Align::Center);
-            self.ui.text(1, th.bold(), 24.0 * (1.0 + 0.35 * pulse.clamp(-0.3, 1.0)), x, top + 9.0, &scores[i].to_string(), col, Align::Center);
+            let active = turn == i && !over;
+            let col = if apple { th.text } else if active && th.platform == Platform::Material3 { th.on_tonal } else if active { th.accent } else { th.text };
+            self.ui.text(1, th.font, 12.5, x, row_y - 14.0, &name, [th.text2[0], th.text2[1], th.text2[2], th.text2[3]], Align::Center);
+            self.ui.text(1, th.bold(), 24.0 * (1.0 + 0.35 * pulse.clamp(-0.3, 1.0)), x, row_y + 9.0, &scores[i].to_string(), col, Align::Center);
             let pc = th.players[i];
-            self.ui.prim(1, Prim::Circle { cx: self.ui.gx(if i == 0 { x - cap_w * 0.25 + 18.0 } else { x + cap_w * 0.25 - 18.0 }), cy: self.ui.gy(top), r: 4.5 * s, col: [pc[0], pc[1], pc[2], self.ui.a] });
+            self.ui.prim(1, Prim::Circle { cx: self.ui.gx(if i == 0 { x - cap_w * 0.25 + 18.0 } else { x + cap_w * 0.25 - 18.0 }), cy: self.ui.gy(row_y), r: 4.5 * s, col: [pc[0], pc[1], pc[2], self.ui.a] });
         }
         // bottom bar
         let by = hu - 54.0;
         let st_w = (wu - 170.0).min(320.0).max(160.0);
         let ai_turn = vs_ai && !human[turn];
         let status = if over { "Game over".to_string() } else if vs_ai { if ai_turn { "Computer is thinking…".into() } else { "Your turn — tap an edge".to_string() } } else { format!("{}'s turn", names[turn]) };
-        let sp = Shape::pill(self.ui.gx(cx), self.ui.gy(by), st_w * s, 44.0 * s);
-        self.ui.glass(0, Glass::new(sp, th.mat));
-        self.ui.text(1, th.font, 15.0, cx, by, &status, th.text, Align::Center);
+        if apple {
+            let sp = Shape::pill(self.ui.gx(cx), self.ui.gy(by), st_w * s, 44.0 * s);
+            let mut sm = th.mat;
+            sm.blur = 0.2;
+            self.ui.glass(0, Glass::new(sp, sm));
+        }
+        self.ui.text(1, th.font, 15.0, cx, by, &status, if apple { th.text } else { th.text2 }, Align::Center);
         let can_undo = {
             let g = self.game.as_ref().unwrap();
             !g.view.board.history.is_empty() && !over
@@ -716,7 +730,8 @@ impl App {
         let th = self.ui.th;
         let a = self.settings_a.x.clamp(0.0, 1.0);
         let cx = wu * 0.5;
-        let h = 520.0f32.min(hu - 24.0);
+        let dy = if th.is_glass() { 0.0 } else { -70.0 };
+        let h = (520.0f32 + dy).min(hu - 24.0);
         let cy = hu * 0.5;
         let top = cy - h * 0.5;
         let w = 360.0f32.min(wu - 24.0);
@@ -735,14 +750,16 @@ impl App {
         let mut ap = self.st.appearance;
         self.ui.segmented(3, "t_app", cx, top + 216.0, iw, 42.0, &["Light", "Dark", "System"], &mut ap);
         self.st.appearance = ap;
-        self.ui.text(3, th.semi(), 13.0, left, top + 270.0, "GLASS STRENGTH", th.text2, Align::Left);
-        let mut v = self.st.strength;
-        self.ui.slider(3, "t_str", cx, top + 304.0, iw - 24.0, &mut v);
-        self.st.strength = v;
-        self.ui.text(3, th.font, 16.0, left, top + 356.0, "Tilt & shake", th.text, Align::Left);
-        self.ui.text(3, th.font, 12.0, left, top + 376.0, "Lines droop with gravity · shake to launch", th.text2, Align::Left);
+        if th.is_glass() {
+            self.ui.text(3, th.semi(), 13.0, left, top + 270.0, "GLASS STRENGTH", th.text2, Align::Left);
+            let mut v = self.st.strength;
+            self.ui.slider(3, "t_str", cx, top + 304.0, iw - 24.0, &mut v);
+            self.st.strength = v;
+        }
+        self.ui.text(3, th.font, 16.0, left, top + 356.0 + dy, "Tilt & shake", th.text, Align::Left);
+        self.ui.text(3, th.font, 12.0, left, top + 376.0 + dy, "Lines droop with gravity · shake to launch", th.text2, Align::Left);
         let mut mo = self.st.motion;
-        self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, top + 364.0, &mut mo);
+        self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, top + 364.0 + dy, &mut mo);
         self.st.motion = mo;
         if self.ui.button(3, "t_done", cx, top + h - 46.0, iw, 48.0, "Done", Kind::Primary) {
             self.settings_a.set(0.0);
@@ -754,11 +771,7 @@ impl App {
         let (w, h) = self.fb;
         self.r.resize(&mut *self.ctx, w, h);
         let th = self.ui.th;
-        let mut bd = th.bd;
-        bd.time = self.time;
-        bd.parallax = [self.par.x.x, self.par.y.x];
-        self.r.begin_scene(&mut *self.ctx, bd.base);
-        self.r.backdrop(&mut *self.ctx, &bd);
+        self.r.begin_scene(&mut *self.ctx, [th.bg[0], th.bg[1], th.bg[2]]);
         self.r.end_pass(&mut *self.ctx);
         let s = self.ui.s;
         for li in 0..LAYERS {

@@ -7,13 +7,16 @@ Every dot, line, tile, button, toggle, slider and sheet is a real piece of refra
 ![game](docs/game_apple.png)
 
 ## Features
-* **Native look per platform (default = your OS):** Apple *Liquid Glass* (macOS/iOS), *Fluent* acrylic (Windows),
-  *GTK/libadwaita* (Linux), *Material 3* (Android). Switch any time in Settings; each has its own palette, type,
-  corner language, glass material and motion feel. Light / dark / system appearance.
+* **Each platform looks like itself (default = your OS):** Apple *Liquid Glass* on solid black / cream (macOS, iOS),
+  *Fluent* / WinUI 3 on Mica grey (Windows), *libadwaita* with a header bar, pills and toggle groups (Linux/GTK),
+  *Material 3* tonal surfaces with pill buttons (Android). Only the Apple theme uses glass; the others are drawn the way
+  those systems draw themselves — flat, hairline borders, almost no shadow. Switch in Settings. Light / dark / system.
+* **Liquid Glass replica:** SDF bezel, convex-squircle surface, Snell's-law refraction, `|n·L|` rim light with saturated highlight —
+  following the publicly documented models (kube.io, others). Apple's shader itself is not public.
 * **Gravity droop:** the lines are Bézier "ropes" that sag with the device's gravity (gyro/accelerometer) and swing on springs.
-* **Shake to launch:** a shake/flick flings tiles, dots and lines in that direction and they jelly back into place.
-* **Springs everywhere:** press-grow, velocity squash-and-stretch on the segmented thumb and turn bubble, bouncy tile pops, M3 shape-morph.
-* **Game:** 3×3 – 6×6 boards, vs computer (Easy / Medium / Hard — Hard is an exact endgame solver) or pass-and-play, undo, game-over sheet.
+* **Shake to launch:** a shake/flick flings tiles, dots and lines in that direction and they spring back.
+* **Springs everywhere:** press-grow, velocity stretch on the segmented thumb / turn bubble, bouncy tile pops, M3 shape morph.
+* **Game:** 3×3 – 6×6 boards, vs computer (Easy / Medium / Hard — Hard solves the endgame exactly) or pass-and-play, undo, game-over sheet.
 
 ## Controls
 mouse / touch to play · **arrows / WASD** or **right-drag** = virtual tilt (desktop has no gyro) · **Space** or the ⌁ button = shake · **Esc** = back.
@@ -40,7 +43,7 @@ Written but not yet run on real hardware/CI: Windows, macOS, Android and iOS bui
 |---|---|
 | ![](docs/game_fluent.png) | ![](docs/game_gnome.png) |
 | ![](docs/game_m3.png) | ![](docs/game_apple_light.png) |
-| ![](docs/setup_apple.png) | ![](docs/settings_apple.png) |
-| ![](docs/over_apple.png) | ![](docs/phone_apple.png) |
+| ![](docs/settings_apple.png) | ![](docs/settings_gnome.png) |
+| ![](docs/over_fluent.png) | ![](docs/phone_apple.png) |
 
 Fonts: Inter (OFL), Roboto (Apache-2.0).

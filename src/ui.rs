@@ -65,6 +65,12 @@ pub struct Ui {
     pub w: HashMap<u64, Widget>,
 }
 
+
+pub fn mixc(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
+}
+
 fn hid(s: &str) -> u64 {
     let mut h = 1469598103934665603u64;
     for b in s.bytes() {
@@ -181,7 +187,7 @@ impl Ui {
                 let r = (h * 0.5) * (1.0 - 0.45 * press.clamp(0.0, 1.0));
                 Shape::rect(cx, cy, w, h, r)
             }
-            _ => Shape::rect(cx, cy, w, h, self.th.r(h / self.s) * self.s),
+            _ => Shape::pill(cx, cy, w, h),
         }
     }
 
@@ -214,6 +220,10 @@ impl Ui {
         let press = wdg.it.press.x;
         let hov = wdg.it.hover.x;
         let glow = wdg.it.glow.pos();
+        if !self.th.is_glass() {
+            self.flat_button(layer, px, py, pw, ph, label, kind, hov, press);
+            return clicked;
+        }
         if !jelly {
             jw = 1.0 + press * grow;
             jh = jw;
@@ -245,6 +255,10 @@ impl Ui {
         let press = wdg.it.press.x;
         let hov = wdg.it.hover.x;
         let glow = wdg.it.glow.pos();
+        if !self.th.is_glass() {
+            self.flat_icon_button(layer, px, py, ps, icon, hov, press);
+            return clicked;
+        }
         if !jelly {
             jw = 1.0 + press * grow;
             jh = jw;
@@ -253,7 +267,7 @@ impl Ui {
         let shape = match self.th.platform {
             lglass::Platform::Apple => Shape::circle(c.0, c.1, ps * 0.5 * jw.max(jh).min(1.6)),
             lglass::Platform::Material3 => Shape::rect(c.0, c.1, ps * jw, ps * jh, ps * 0.5 * (1.0 - 0.4 * press)),
-            _ => Shape::rect(c.0, c.1, ps * jw, ps * jh, self.th.r(size) * self.s),
+            _ => Shape::circle(c.0, c.1, ps * 0.5),
         };
         let mut mat = self.th.mat;
         mat.tint[3] = (mat.tint[3] + hov * 0.04).min(1.0);
@@ -326,6 +340,11 @@ impl Ui {
         wdg.v.step(dt);
         wdg.it.update(dt, (px, py), (mx, my), hover, held);
         let (k, press) = (wdg.v.x, wdg.it.press.x);
+        let hov = wdg.it.hover.x;
+        if !self.th.is_glass() {
+            self.flat_toggle(layer, px, py, k, hov, press);
+            return;
+        }
         let travel = tw * 0.5 - th_ * 0.5;
         // track
         let mut tm = self.th.mat;
@@ -346,7 +365,7 @@ impl Ui {
         mm.blur = 0.0;
         let ts = match self.th.platform {
             lglass::Platform::Apple | lglass::Platform::Material3 => Shape::pill(tx, py, thumb_w, thumb_h),
-            _ => Shape::rect(tx, py, thumb_w, thumb_h, self.th.r(thumb_h / s) * s),
+            _ => Shape::pill(tx, py, thumb_w, thumb_h),
         };
         self.glass(layer, Glass::new(ts, mm).press(press));
     }
@@ -367,6 +386,11 @@ impl Ui {
         wdg.v.step(dt);
         wdg.it.update(dt, (px, py), (mx, my), hover, held);
         let (k, press) = (wdg.v.x, wdg.it.press.x);
+        let hov = wdg.it.hover.x;
+        if !self.th.is_glass() {
+            self.flat_slider(layer, px, py, pw, k, hov, press);
+            return;
+        }
         let tx = px - pw * 0.5 + pw * k;
         let th_ = 8.0 * self.s;
         let mut tm = self.th.mat;
@@ -385,7 +409,7 @@ impl Ui {
         let (tw2, th2) = (34.0 * self.s * (1.0 + 0.5 * press), 26.0 * self.s * (1.0 + 0.3 * press));
         let ts = match self.th.platform {
             lglass::Platform::Apple | lglass::Platform::Material3 => Shape::pill(tx, py, tw2, th2),
-            _ => Shape::rect(tx, py, tw2, th2, self.th.r(th2 / self.s) * self.s),
+            _ => Shape::pill(tx, py, tw2, th2),
         };
         self.glass(layer, Glass::new(ts, mm).press(press));
     }
@@ -418,6 +442,10 @@ impl Ui {
         let r = wdg.rect.get();
         let press = wdg.it.press.x;
         let vx = wdg.rect.c.x.v;
+        if !self.th.is_glass() {
+            self.flat_segmented(layer, px, py, pw, ph, items, *sel, r);
+            return changed;
+        }
         let mut bm = self.th.mat;
         bm.shadow[0] *= 0.6;
         let base = self.ctrl_shape(px, py, pw, ph, 0.0);
@@ -434,7 +462,7 @@ impl Ui {
         let (tw, th_) = (r[2] * stretch * (1.0 + 0.1 * press), r[3] * (1.0 + 0.12 * press) / stretch.sqrt());
         let ts = match self.th.platform {
             lglass::Platform::Apple => Shape::pill(r[0], r[1], tw, th_),
-            _ => Shape::rect(r[0], r[1], tw, th_, self.th.r(th_ / self.s) * self.s),
+            _ => Shape::pill(r[0], r[1], tw, th_),
         };
         self.glass(layer, Glass::new(ts, mm).press(press));
         for (i, it) in items.iter().enumerate() {
@@ -445,6 +473,318 @@ impl Ui {
             self.prim(layer, p);
         }
         changed
+    }
+}
+
+
+impl Ui {
+    fn fl(&mut self, layer: usize, p: Prim) {
+        self.layers[layer].prims.push(p);
+    }
+    fn fillc(&self, c: Color) -> Color {
+        self.fade(c)
+    }
+    fn rr(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, r: f32, c: Color) {
+        let c = self.fillc(c);
+        self.fl(layer, Prim::RRect { cx, cy, w, h, r, col: c });
+    }
+    fn st(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, r: f32, t: f32, c: Color) {
+        let c = self.fillc(c);
+        self.fl(layer, Prim::Stroke { cx, cy, w, h, r, t, col: c });
+    }
+    fn txt(&mut self, layer: usize, font: usize, px: f32, x: f32, y: f32, s: &str, c: Color, al: Align) {
+        let c = self.fillc(c);
+        self.fl(layer, Prim::Text { font, px, x, y, s: s.to_string(), col: c, al });
+    }
+
+    /// Effective flat control height for a layout slot of height `h` units.
+    fn eh(&self, h: f32) -> f32 {
+        let k = match self.th.platform {
+            lglass::Platform::Gnome => 0.82,
+            lglass::Platform::Fluent => 0.74,
+            _ => 0.84,
+        };
+        (h * k).min(48.0) * self.s
+    }
+
+    fn flat_button(&mut self, layer: usize, px: f32, py: f32, pw: f32, ph: f32, label: &str, kind: Kind, hov: f32, press: f32) {
+        use lglass::Platform::*;
+        let th = self.th;
+        let s = self.s;
+        let hh = self.eh(ph / s);
+        let primary = kind == Kind::Primary;
+        let r = match th.platform {
+            Gnome => if primary { hh * 0.5 } else { 6.0 * s },
+            Fluent => 4.0 * s,
+            _ => hh * 0.5,
+        };
+        let (fill, txt) = match (th.platform, primary) {
+            (_, true) => (th.accent, th.on_accent),
+            (Material3, false) => (th.tonal, th.on_tonal),
+            _ => (th.control, th.text),
+        };
+        let overlay = if primary { th.on_accent } else { th.text };
+        let amt = hov * if th.platform == Material3 { 0.08 } else { 0.07 } + press * 0.07;
+        let mut f = fill;
+        // composite the state layer over the fill, keeping the fill's own alpha
+        f = [f[0] + (overlay[0] - f[0]) * amt, f[1] + (overlay[1] - f[1]) * amt, f[2] + (overlay[2] - f[2]) * amt, f[3].max(amt)];
+        if th.platform == Gnome && !primary && th.dark {
+            f[3] = (fill[3] + hov * 0.04 + press * 0.08).min(1.0);
+        }
+        if th.platform == Gnome && !primary && !th.dark {
+            f = [0.0, 0.0, 0.0, fill[3] + hov * 0.04 + press * 0.07];
+        }
+        self.rr(layer, px, py, pw, hh, r, f);
+        if th.platform == Fluent && !primary {
+            self.st(layer, px, py, pw, hh, r, 1.0, th.outline);
+        }
+        let ta = if th.platform == Fluent { 1.0 - 0.15 * press } else { 1.0 };
+        let font = if th.platform == Fluent && !primary { th.font } else { th.semi() };
+        self.txt(layer, font, 15.0 * s, px, py, label, [txt[0], txt[1], txt[2], txt[3] * ta], Align::Center);
+    }
+
+    fn flat_icon_button(&mut self, layer: usize, px: f32, py: f32, ps: f32, icon: Icon, hov: f32, press: f32) {
+        use lglass::Platform::*;
+        let th = self.th;
+        let s = self.s;
+        let d = match th.platform {
+            Gnome => 36.0 * s,
+            Fluent => 34.0 * s,
+            _ => 40.0 * s,
+        }
+        .min(ps);
+        match th.platform {
+            Gnome => {
+                let f = if th.dark { [1.0, 1.0, 1.0, 0.10 + 0.05 * hov + 0.07 * press] } else { [0.0, 0.0, 0.0, 0.08 + 0.04 * hov + 0.07 * press] };
+                self.rr(layer, px, py, d, d, d * 0.5, f);
+            }
+            Fluent => {
+                let a = 0.06 * hov + 0.05 * press;
+                if a > 0.003 {
+                    let c = if th.dark { [1.0, 1.0, 1.0, a] } else { [0.0, 0.0, 0.0, a] };
+                    self.rr(layer, px, py, d, d, 4.0 * s, c);
+                }
+            }
+            _ => {
+                let a = 0.08 * hov + 0.10 * press;
+                if a > 0.003 {
+                    let c = [th.text[0], th.text[1], th.text[2], a];
+                    self.rr(layer, px, py, d, d, d * 0.5, c);
+                }
+            }
+        }
+        let col = self.fade(th.text);
+        self.draw_icon(layer, icon, px, py, d * 0.5, col);
+    }
+
+    fn flat_toggle(&mut self, layer: usize, px: f32, py: f32, k: f32, hov: f32, press: f32) {
+        use lglass::Platform::*;
+        let th = self.th;
+        let s = self.s;
+        let k = k.clamp(-0.1, 1.1);
+        match th.platform {
+            Gnome => {
+                // libadwaita switch: 46x26 track, 20px white knob
+                let (w, h) = (46.0 * s, 26.0 * s);
+                let off = if th.dark { [1.0, 1.0, 1.0, 0.12 + 0.04 * hov] } else { [0.0, 0.0, 0.0, 0.11 + 0.04 * hov] };
+                let track = mixc(off, th.accent, k);
+                self.rr(layer, px, py, w, h, h * 0.5, track);
+                let x = px + (k - 0.5) * (w - h);
+                self.rr(layer, x, py + 0.5 * s, 21.0 * s, 21.0 * s, 10.5 * s, [0.0, 0.0, 0.0, 0.18]);
+                self.rr(layer, x, py, 20.0 * s, 20.0 * s, 10.0 * s, [1.0, 1.0, 1.0, 1.0]);
+            }
+            Fluent => {
+                // WinUI ToggleSwitch: 40x20, 12px knob (grows on hover, stretches on press)
+                let (w, h) = (40.0 * s, 20.0 * s);
+                let fillc = mixc([th.accent[0], th.accent[1], th.accent[2], 0.0], th.accent, k);
+                self.rr(layer, px, py, w, h, h * 0.5, fillc);
+                let sc = mixc(th.text2, th.accent, k);
+                self.st(layer, px, py, w, h, h * 0.5, 1.0, sc);
+                let kw = (12.0 + 2.0 * hov + 3.0 * press) * s;
+                let kh = (12.0 + 2.0 * hov) * s;
+                let x = px + (k - 0.5) * (w - 22.0 * s);
+                let kc = mixc(th.text2, th.on_accent, k);
+                self.rr(layer, x, py, kw, kh, kh * 0.5, kc);
+            }
+            _ => {
+                // M3 switch: 52x32, thumb 16 -> 24 (28 pressed)
+                let (w, h) = (52.0 * s, 32.0 * s);
+                let off_track = th.control;
+                let track = mixc(off_track, th.accent, k);
+                self.rr(layer, px, py, w, h, h * 0.5, track);
+                if k < 0.98 {
+                    self.st(layer, px, py, w, h, h * 0.5, 2.0 * s, [th.outline[0], th.outline[1], th.outline[2], th.outline[3] * (1.0 - k)]);
+                }
+                let tr = (8.0 + 4.0 * k + 2.0 * press) * s;
+                let x = px + (k - 0.5) * (w - 32.0 * s) + 0.0;
+                let tc = mixc(th.outline, th.on_accent, k);
+                self.rr(layer, x, py, tr * 2.0, tr * 2.0, tr, tc);
+            }
+        }
+    }
+
+    fn flat_slider(&mut self, layer: usize, px: f32, py: f32, pw: f32, k: f32, hov: f32, press: f32) {
+        use lglass::Platform::*;
+        let th = self.th;
+        let s = self.s;
+        let left = px - pw * 0.5;
+        let tx = left + pw * k.clamp(0.0, 1.0);
+        match th.platform {
+            Gnome => {
+                let trough = if th.dark { [1.0, 1.0, 1.0, 0.12] } else { [0.0, 0.0, 0.0, 0.11] };
+                self.rr(layer, px, py, pw, 8.0 * s, 4.0 * s, trough);
+                self.rr(layer, left + (tx - left) * 0.5, py, (tx - left).max(0.0), 8.0 * s, 4.0 * s, th.accent);
+                self.rr(layer, tx, py + 0.5 * s, 21.0 * s, 21.0 * s, 10.5 * s, [0.0, 0.0, 0.0, 0.2]);
+                self.rr(layer, tx, py, 20.0 * s, 20.0 * s, 10.0 * s, [1.0, 1.0, 1.0, 1.0]);
+            }
+            Fluent => {
+                let track = if th.dark { [1.0, 1.0, 1.0, 0.54] } else { [0.0, 0.0, 0.0, 0.44] };
+                self.rr(layer, px, py, pw, 4.0 * s, 2.0 * s, track);
+                self.rr(layer, left + (tx - left) * 0.5, py, (tx - left).max(0.0), 4.0 * s, 2.0 * s, th.accent);
+                let outer = th.surface;
+                self.rr(layer, tx, py, 22.0 * s, 22.0 * s, 11.0 * s, [0.0, 0.0, 0.0, 0.12]);
+                self.rr(layer, tx, py, 20.0 * s, 20.0 * s, 10.0 * s, if th.dark { [0.27, 0.27, 0.27, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+                let _ = outer;
+                let ir = (6.0 + 1.0 * hov - 1.5 * press) * s;
+                self.rr(layer, tx, py, ir * 2.0, ir * 2.0, ir, th.accent);
+            }
+            _ => {
+                self.rr(layer, px, py, pw, 4.0 * s, 2.0 * s, th.tonal);
+                self.rr(layer, left + (tx - left) * 0.5, py, (tx - left).max(0.0), 4.0 * s, 2.0 * s, th.accent);
+                let hr = (10.0 + press * 1.0) * s;
+                self.rr(layer, tx, py, hr * 2.0, hr * 2.0, hr, th.accent);
+            }
+        }
+    }
+
+    fn flat_segmented(&mut self, layer: usize, px: f32, py: f32, pw: f32, ph: f32, items: &[&str], sel: usize, r: [f32; 4]) {
+        use lglass::Platform::*;
+        let th = self.th;
+        let s = self.s;
+        let n = items.len();
+        let seg = pw / n as f32;
+        let left = px - pw * 0.5;
+        let hh = self.eh(ph / s).max(34.0 * s);
+        match th.platform {
+            Gnome => {
+                // AdwToggleGroup
+                self.rr(layer, px, py, pw, hh, 8.0 * s, th.control);
+                let th_ = hh - 6.0 * s;
+                if !th.dark {
+                    self.rr(layer, r[0], r[1] + 0.5 * s, r[2], th_, 6.0 * s, [0.0, 0.0, 0.0, 0.14]);
+                }
+                self.rr(layer, r[0], r[1], r[2], th_, 6.0 * s, th.tonal);
+            }
+            Fluent => {
+                // SelectorBar: text with a sliding accent pill beneath the selected item
+                let ix = r[0];
+                self.rr(layer, ix, py + hh * 0.5 + 1.0 * s, 16.0 * s, 3.0 * s, 1.5 * s, th.accent);
+                self.rr(layer, px, py + hh * 0.5 + 6.0 * s, pw, 1.0 * s, 0.5 * s, th.outline);
+            }
+            _ => {
+                // M3 single-choice segmented button
+                let hh = 40.0 * s;
+                self.rr(layer, r[0], py, seg, hh, hh * 0.5, [0.0, 0.0, 0.0, 0.0]);
+                // selected container slides under the outline
+                let (sx, sw) = (r[0], r[2] + 6.0 * s);
+                self.rr(layer, sx, py, sw, hh - 2.0 * s, (hh - 2.0 * s) * 0.5, th.tonal);
+                self.st(layer, px, py, pw, hh, hh * 0.5, 1.0 * s, th.outline);
+                for i in 1..n {
+                    let x = left + seg * i as f32;
+                    if i != sel && i != sel + 1 {
+                        self.rr(layer, x, py, 1.0 * s, hh * 0.55, 0.5 * s, [th.outline[0], th.outline[1], th.outline[2], th.outline[3] * 0.0]);
+                    }
+                }
+            }
+        }
+        for (i, it) in items.iter().enumerate() {
+            let active = i == sel;
+            let col = if active {
+                match th.platform {
+                    Fluent => th.text,
+                    Gnome => th.on_tonal,
+                    _ => th.on_tonal,
+                }
+            } else {
+                th.text2
+            };
+            let f = if active { th.semi() } else { th.font };
+            let ty = if th.platform == Fluent { py - 4.0 * s } else { py };
+            self.txt(layer, f, 15.0 * s, left + seg * (i as f32 + 0.5), ty, it, col, Align::Center);
+        }
+    }
+
+    /// Flat rounded rect in units with optional stroke (colour, width in units).
+    pub fn card_rect(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, r: f32, fill: Color, stroke: Option<(Color, f32)>) {
+        let (px, py, pw, ph, rr) = (self.gx(cx), self.gy(cy), w * self.s, h * self.s, r * self.s);
+        self.rr(layer, px, py, pw, ph, rr, fill);
+        if let Some((c, t)) = stroke {
+            let t = t * self.s;
+            self.st(layer, px, py, pw, ph, rr, t, c);
+        }
+    }
+
+    /// Card / slab behind content (board, hero). Glass on Apple, flat elsewhere.
+    pub fn card(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32) {
+        let th = self.th;
+        let (px, py, pw, ph) = (self.gx(cx), self.gy(cy), w * self.s, h * self.s);
+        let r = th.panel_r * self.s;
+        use lglass::Platform::*;
+        match th.platform {
+            Apple => {
+                let mut m = th.mat;
+                m.blur = 0.2;
+                self.glass(layer, Glass::new(Shape::squircle(px, py, pw, ph, r), m));
+            }
+            Gnome => {
+                self.fl(layer, Prim::Shadow { cx: px, cy: py + 1.0 * self.s, w: pw, h: ph, r, soft: 6.0 * self.s, col: self.fade([0.0, 0.0, 0.0, if th.dark { 0.25 } else { 0.07 }]) });
+                self.rr(layer, px, py, pw, ph, r, th.surface);
+                self.st(layer, px, py, pw, ph, r, 1.0 * self.s, th.outline);
+            }
+            Fluent => {
+                self.rr(layer, px, py, pw, ph, r, th.surface);
+                self.st(layer, px, py, pw, ph, r, 1.0 * self.s, th.outline);
+            }
+            Material3 => {
+                self.rr(layer, px, py, pw, ph, r, th.surface);
+            }
+        }
+    }
+
+    /// Modal sheet / dialog surface.
+    pub fn sheet(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32) {
+        let th = self.th;
+        let (px, py, pw, ph) = (self.gx(cx), self.gy(cy), w * self.s, h * self.s);
+        use lglass::Platform::*;
+        let r = match th.platform {
+            Apple => 34.0,
+            Gnome => 18.0,
+            Fluent => 8.0,
+            Material3 => 28.0,
+        } * self.s;
+        match th.platform {
+            Apple => {
+                let mut m = th.mat;
+                m.blur = 0.9;
+                let (tc, ta) = if th.dark { ([0.10, 0.10, 0.11], 0.55) } else { ([0.97, 0.96, 0.93], 0.62) };
+                m.tint = [tc[0], tc[1], tc[2], ta];
+                m.shadow[0] = if th.dark { 0.0 } else { 0.14 };
+                self.glass(layer, Glass::new(Shape::squircle(px, py, pw, ph, r), m));
+            }
+            Gnome => {
+                self.fl(layer, Prim::Shadow { cx: px, cy: py + 2.0 * self.s, w: pw, h: ph, r, soft: 14.0 * self.s, col: self.fade([0.0, 0.0, 0.0, 0.28]) });
+                self.rr(layer, px, py, pw, ph, r, if th.dark { [0.22, 0.22, 0.22, 1.0] } else { th.surface });
+                self.st(layer, px, py, pw, ph, r, 1.0 * self.s, th.outline);
+            }
+            Fluent => {
+                self.fl(layer, Prim::Shadow { cx: px, cy: py + 8.0 * self.s, w: pw, h: ph, r, soft: 28.0 * self.s, col: self.fade([0.0, 0.0, 0.0, 0.30]) });
+                self.rr(layer, px, py, pw, ph, r, if th.dark { [0.17, 0.17, 0.17, 1.0] } else { [0.98, 0.98, 0.98, 1.0] });
+                self.st(layer, px, py, pw, ph, r, 1.0 * self.s, th.outline);
+            }
+            Material3 => {
+                self.rr(layer, px, py, pw, ph, r, if th.dark { [0.17, 0.16, 0.19, 1.0] } else { [0.93, 0.90, 0.94, 1.0] });
+            }
+        }
     }
 }
 
