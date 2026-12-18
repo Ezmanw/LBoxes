@@ -430,31 +430,41 @@ impl Ui {
             self.flat_slider(layer, px, py, pw, k, hov, press);
             return;
         }
-        // The track (grey + accent fill) is drawn underneath; the popped-out thumb is a magnifying lens
-        // over it, so the fill is simply *seen through the glass*: no green in the lens at 0%, a full
-        // lens of green at 100%. The thumb centre travels inset by the popped half-width so that the
-        // lens always sits fully on the track, and the fill's leading edge moves 0..W with the value.
+        // The track (grey + accent fill) is drawn underneath; the popped-out thumb is a magnifying lens over it, so
+        // the fill is *seen through the glass*. A magnifying lens only samples a narrow slice of the track around its
+        // centre, so the fill edge is placed relative to that slice: while pressed, 0% leaves the lens grey, 100% fills
+        // it completely, and everything between sweeps linearly across it (not just near the middle).
         let s = self.s;
         let left = px - pw * 0.5;
-        let hw = 33.0 * s;
         let kk = k.clamp(0.0, 1.0);
-        let tx = left + hw + kk * (pw - 2.0 * hw);
-        let fill_end = left + kk * pw;
-        let th_ = 9.0 * s;
+        let p = press.clamp(0.0, 1.0);
+        let (rest_w, rest_h) = (30.0 * s, 22.0 * s);
+        let (tw2, th2) = (rest_w * (1.0 + 0.8 * p) + 6.0 * s * (press - p).max(0.0), rest_h * (1.0 + 0.72 * p));
+        let mag = 1.0 + 0.65 * p;
+        // thumb centre: under the finger at rest, held inside the track while popped out so the lens stays on it
+        let hwp = 0.5 * rest_w * 1.8;
+        let tx_rest = left + kk * pw;
+        let tx_lens = left + hwp + kk * (pw - 2.0 * hwp);
+        let tx = tx_rest + (tx_lens - tx_rest) * p;
+        // the lens shows the track magnified, so a fill edge `d` from its centre appears `d * mag` from the centre of
+        // the glass: to make the green cover exactly `value` of the lens width, the edge must sit within +-width/(2*mag)
+        let reach = tw2 * 0.5 / mag;
+        let fill_lens = tx + (2.0 * kk - 1.0) * reach;
+        let fill_end = tx_rest + (fill_lens - tx_rest) * p;
+        let th_ = 8.0 * s;
         let (tl, gl) = self.track_glass_layers(layer);
         let off = if self.th.dark { [1.0, 1.0, 1.0, 0.20] } else { [0.0, 0.0, 0.0, 0.12] };
         self.prim(tl, Prim::RRect { cx: px, cy: py, w: pw, h: th_, r: th_ * 0.5, col: self.fade(off) });
-        let fw = (fill_end - left).max(0.0);
+        let fw = (fill_end - left).clamp(0.0, pw);
         if fw > 1.0 {
             self.prim(tl, Prim::RRect { cx: left + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.95]) });
         }
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.76 * press];
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.76 * p];
         mm.specular *= 0.7;
         mm.blur = 0.0;
-        mm.magnify = 1.0 + 1.7 * press; // the lens enlarges the track beneath it
+        mm.magnify = mag; // the lens enlarges the track beneath it
         mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
-        let (tw2, th2) = (30.0 * s * (1.0 + 1.2 * press), 22.0 * s * (1.0 + 1.0 * press));
         self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press));
     }
 

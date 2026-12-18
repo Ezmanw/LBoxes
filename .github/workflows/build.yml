@@ -109,7 +109,9 @@ jobs:
 
   macos:
     needs: [prepare, test]
-    runs-on: macos-latest
+    # The Apple-silicon pool is often saturated (jobs get cancelled after 15 min of waiting), so build on the Intel pool;
+    # it cross-compiles the arm64 slice and `lipo` joins them into a universal app.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with: { path: LBoxes }
@@ -173,8 +175,11 @@ jobs:
           cp LBoxes/assets/icon/icon-32.png LBoxes/assets/icon/icon-192.png LBoxes/assets/icon/icon-512.png LBoxes/assets/icon/apple-touch-icon.png site/
           cp LBoxes/target/wasm32-unknown-unknown/release/lboxes.wasm site/
           touch site/.nojekyll
+          (cd site && zip -qr ../lboxes-web.zip .)
       - uses: actions/upload-artifact@v4
         with: { name: lboxes-web, path: site }
+      - uses: actions/upload-artifact@v4
+        with: { name: lboxes-web-zip, path: lboxes-web.zip }
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with: { path: site }
@@ -271,7 +276,7 @@ jobs:
 
   ios:
     needs: [prepare, test]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with: { path: LBoxes }
@@ -309,8 +314,16 @@ jobs:
           PLIST
             (cd "out/$T" && zip -qr "../../../lboxes-$T-unsigned-app.zip" "Dots & Boxes.app")
           done
+          # an unsigned .ipa for sideloading tools (they re-sign it with your Apple ID)
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R "out/aarch64-apple-ios/Dots & Boxes.app" ipa/Payload/
+          (cd ipa && zip -qr ../../DotsAndBoxes-ios-unsigned.ipa Payload)
       - uses: actions/upload-artifact@v4
-        with: { name: lboxes-ios, path: "lboxes-*-unsigned-app.zip" }
+        with:
+          name: lboxes-ios
+          path: |
+            lboxes-*-unsigned-app.zip
+            DotsAndBoxes-ios-unsigned.ipa
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -320,11 +333,25 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: artifacts, merge-multiple: true }
-      - name: Zip web
-        run: ls -R artifacts | head -50
+      - name: List what is being released
+        run: ls -l artifacts
       - uses: softprops/action-gh-release@v2
         with:
+          name: "Dots & Boxes ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            Dots & Boxes on liquid glass (Lglass). Native look per platform; remembers your settings.
+
+            | Platform | File |
+            |---|---|
+            | Android | `lboxes.apk` (arm64 + x86_64, debug-signed: sideload it) |
+            | iOS / iPadOS | `DotsAndBoxes-ios-unsigned.ipa` (unsigned: sideload with AltStore / Sideloadly), or the `.app` zips for a device / the simulator |
+            | macOS | `lboxes-macos-universal.zip` (ad-hoc signed: right-click, Open) |
+            | Windows | `lboxes-windows-x86_64.zip` |
+            | Linux | `lboxes-linux-x86_64.tar.gz`, `lboxes-linux-aarch64.tar.gz` |
+            | Web | `lboxes-web.zip` (or play it on GitHub Pages) |
           files: |
             artifacts/*.tar.gz
             artifacts/*.zip
             artifacts/*.apk
+            artifacts/*.ipa
