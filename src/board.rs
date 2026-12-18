@@ -2,7 +2,7 @@
 //! tiles that pop in with springs and can be launched by shaking.
 use crate::game::{Board, Edge, Rng};
 use crate::theme::Theme;
-use crate::ui::{mixc, Prim, Ui};
+use crate::ui::{Prim, Ui};
 use lglass::canvas::*;
 use lglass::spring::*;
 use lglass::{Glass, Shape};
@@ -86,7 +86,9 @@ impl BoardView {
         }
     }
 
-    pub fn nearest_edge(&self, g: Geom, x: f32, y: f32) -> Option<Edge> {
+    pub fn nearest_edge(&self, g: Geom, x: f32, y: f32, touch: bool) -> Option<Edge> {
+        // fingers are fat: accept a wider catch radius than a mouse pointer
+        let reach = if touch { 0.5 } else { 0.34 };
         let mut best: Option<(f32, Edge)> = None;
         for e in self.board.free_edges() {
             let (a, b) = self.endpoints(e, g);
@@ -97,7 +99,7 @@ impl BoardView {
             let t = t.clamp(0.1, 0.9);
             let (px, py) = (a[0] + dx * t, a[1] + dy * t);
             let d = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
-            if d < g.cell * 0.34 && best.map_or(true, |(bd, _)| d < bd) {
+            if d < g.cell * reach && best.map_or(true, |(bd, _)| d < bd) {
                 best = Some((d, e));
             }
         }
@@ -184,91 +186,9 @@ impl BoardView {
     }
 
 
-    /// Fluent / libadwaita / Material 3: flat pieces, coloured ropes that still sag with gravity.
-    fn draw_flat(&self, ui: &mut Ui, g: Geom, layer: usize, turn_color: Color, ghost: Option<Edge>) {
-        use lglass::Platform::*;
-        let th: Theme = ui.th;
-        let a = ui.a;
-        let cell = g.cell;
-        let s = ui.s;
-        let fade = |c: Color| [c[0], c[1], c[2], c[3] * a];
-        let bez = |p: [f32; 2], q: [f32; 2], sag: (f32, f32)| -> Vec<[f32; 2]> {
-            let m = [(p[0] + q[0]) * 0.5 + sag.0, (p[1] + q[1]) * 0.5 + sag.1];
-            let c = [2.0 * m[0] - 0.5 * (p[0] + q[0]), 2.0 * m[1] - 0.5 * (p[1] + q[1])];
-            (0..=12)
-                .map(|i| {
-                    let t = i as f32 / 12.0;
-                    let u = 1.0 - t;
-                    [u * u * p[0] + 2.0 * u * t * c[0] + t * t * q[0], u * u * p[1] + 2.0 * u * t * c[1] + t * t * q[1]]
-                })
-                .collect()
-        };
-        for e in self.board.free_edges() {
-            let (p, q) = self.endpoints(e, g);
-            ui.prim(layer, Prim::Line { a: p, b: q, t: (cell * 0.03).max(1.5), col: fade(th.groove) });
-        }
-        // tiles
-        let tr = match th.platform {
-            Gnome => 9.0 * s,
-            Fluent => 5.0 * s,
-            _ => cell * 0.2,
-        };
-        for r in 0..self.board.rows {
-            for c in 0..self.board.cols {
-                let Some(who) = self.board.box_owner(r, c) else { continue };
-                let b = &self.boxes[r * self.board.cols + c];
-                let pop = b.pop.x.max(0.0);
-                let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
-                let size = cell * 0.80 * pop.min(1.3);
-                if size < 2.0 {
-                    continue;
-                }
-                ui.prim(layer, Prim::RRect { cx, cy, w: size, h: size, r: tr.min(size * 0.4), col: fade(th.pc[who as usize]) });
-                let oc = th.on_pc[who as usize];
-                ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 0.34 * pop.min(1.2), x: cx, y: cy, s: self.labels[who as usize].clone(), col: fade(oc), al: Align::Center });
-            }
-        }
-        let thick = cell * 0.085 * th.line_w;
-        for (e, an) in self.edges.iter() {
-            let (p, q) = self.endpoints(*e, g);
-            let w = thick * an.grow.x.clamp(0.0, 1.25);
-            if w < 1.0 {
-                continue;
-            }
-            let pts = bez(p, q, (an.sag.x.x, an.sag.y.x));
-            for i in 0..pts.len() - 1 {
-                ui.prim(layer, Prim::Line { a: pts[i], b: pts[i + 1], t: w, col: fade(th.players[an.who as usize]) });
-            }
-        }
-        for (e, an) in self.ghosts.iter() {
-            let (p, q) = self.endpoints(*e, g);
-            let k = an.grow.x.clamp(0.0, 1.0);
-            let w = thick * (0.75 + 0.25 * k);
-            let col = mixc(th.surface, turn_color, 0.55 * k);
-            let pts = bez(p, q, (an.sag.x.x, an.sag.y.x));
-            for i in 0..pts.len() - 1 {
-                ui.prim(layer, Prim::Line { a: pts[i], b: pts[i + 1], t: w, col: fade([col[0], col[1], col[2], 1.0]) });
-            }
-            let _ = ghost;
-        }
-        let cols = self.board.cols + 1;
-        for r in 0..=self.board.rows {
-            for c in 0..cols {
-                let d = &self.dots[r * cols + c];
-                let (x, y) = (g.ox + c as f32 * cell + d.1.x.x, g.oy + r as f32 * cell + d.1.y.x);
-                let rad = cell * 0.058 * (1.0 + 0.5 * d.0.x.clamp(-0.3, 1.5));
-                ui.prim(layer, Prim::Circle { cx: x, cy: y, r: rad, col: fade([th.text[0], th.text[1], th.text[2], 0.78]) });
-            }
-        }
-    }
-
     /// Emit this board's glass + overlays. `layer` is the layer for pieces (grooves go to layer-1).
     pub fn draw(&self, ui: &mut Ui, g: Geom, layer: usize, turn_color: Color, mouse_down: bool, ghost: Option<Edge>) {
         let th: Theme = ui.th;
-        if !th.is_glass() {
-            self.draw_flat(ui, g, layer, turn_color, ghost);
-            return;
-        }
         let s = ui.s;
         let _ = s;
         let cell = g.cell;
@@ -278,7 +198,8 @@ impl BoardView {
             let (p, q) = self.endpoints(e, g);
             ui.prim(layer - 1, Prim::Line { a: p, b: q, t: (cell * 0.034).max(1.5), col: [th.groove[0], th.groove[1], th.groove[2], th.groove[3] * a] });
         }
-        let mat = th.mat;
+        // Game pieces are refracting glass in every theme; only the surrounding chrome is platform-native.
+        let mat = if th.is_glass() { th.mat } else { lglass::Material::liquid(th.dark) };
         // tiles
         for r in 0..self.board.rows {
             for c in 0..self.board.cols {
@@ -286,34 +207,26 @@ impl BoardView {
                 let b = &self.boxes[r * self.board.cols + c];
                 let pop = b.pop.x.max(0.0);
                 let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
-                let size = cell * 0.80 * pop.min(1.35);
+                // the tile fills the whole box between the strings
+                let size = cell * 0.88 * pop.min(1.35);
                 if size < 2.0 {
                     continue;
                 }
                 let col = th.players[who as usize];
                 let mut m = mat;
-                let ta = match th.platform {
-                    lglass::Platform::Apple => 0.14 + 0.46 * th.tint_k,
-                    lglass::Platform::Fluent => 0.62,
-                    lglass::Platform::Gnome => 0.78,
-                    lglass::Platform::Material3 => 0.72,
-                };
+                let ta = 0.14 + 0.46 * th.tint_k;
                 m.tint = [col[0], col[1], col[2], ta];
                 m.shadow[0] *= 0.7;
-                let rad = size * 0.28;
+                let rad = size * 0.22;
                 ui.glass(layer, Glass::new(Shape::squircle(cx, cy, size, size, rad), m).press((b.pop.v.abs() * 0.01).min(0.6)));
-                let tc = if th.platform == lglass::Platform::Apple { [1.0, 1.0, 1.0, 0.95] } else { th.on_accent };
+                // the letter fills the box too; readable on both dark and light glass
+                let tc = if th.dark { [1.0, 1.0, 1.0, 0.96] } else { [col[0] * 0.45, col[1] * 0.45, col[2] * 0.45, 0.95] };
                 let f = th.bold();
-                ui.prim(layer, Prim::Text { font: f, px: cell * 0.34 * pop.min(1.2), x: cx, y: cy, s: self.labels[who as usize].clone(), col: [tc[0], tc[1], tc[2], tc[3] * a], al: Align::Center });
+                ui.prim(layer, Prim::Text { font: f, px: cell * 0.68 * pop.min(1.2), x: cx, y: cy, s: self.labels[who as usize].clone(), col: [tc[0], tc[1], tc[2], tc[3] * a], al: Align::Center });
             }
         }
         // placed edges
-        let ta = match th.platform {
-            lglass::Platform::Apple => 0.20 + 0.56 * th.tint_k,
-            lglass::Platform::Fluent => 0.80,
-            lglass::Platform::Gnome => 0.92,
-            lglass::Platform::Material3 => 0.90,
-        };
+        let ta = 0.20 + 0.56 * th.tint_k;
         for (e, an) in self.edges.iter() {
             let (p, q) = self.endpoints(*e, g);
             let rad = cell * 0.058 * th.line_w * an.grow.x.clamp(0.0, 1.35);

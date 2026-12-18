@@ -58,6 +58,8 @@ pub struct ShotCfg {
     pub sheet: String,
     pub frames: u32,
     pub colors: Option<[Option<usize>; 3]>,
+    /// headless touch test: tap the middle of the first free edge (finger down, then up on a later frame)
+    pub tap: bool,
 }
 
 pub struct App {
@@ -587,8 +589,8 @@ impl App {
         let human_turn = !over && !ai_turn && !modal;
         let (mx, my) = (self.ui.mx, self.ui.my);
         let mut hover = None;
-        if human_turn && self.game_a.x > 0.9 && (!self.touch || self.ui.down) && self.ui.block < 2 {
-            hover = self.game.as_ref().unwrap().view.nearest_edge(geo, mx, my);
+        if human_turn && self.game_a.x > 0.9 && (!self.touch || self.ui.down || self.ui.released) && self.ui.block < 2 {
+            hover = self.game.as_ref().unwrap().view.nearest_edge(geo, mx, my, self.touch);
         }
         {
             let down = self.ui.down;
@@ -846,9 +848,10 @@ impl App {
         let (sw, sh) = window::screen_size();
         self.fb = (sw.max(8.0) as u32, sh.max(8.0) as u32);
         self.dpi = window::dpi_scale();
-        let (lw, lh) = (sw / self.dpi, sh / self.dpi);
-        let zoom = (lw / 430.0).min(lh / 740.0).clamp(0.78, 1.7);
-        let s = self.dpi * zoom;
+        // Size the UI from the physical pixels: a phone's dpi_scale() can read 1.0, which made the
+        // whole UI tiny. 430x740 units must fit; desktops keep a sane cap, phones fill the screen.
+        let fit = (sw / 430.0).min(sh / 740.0);
+        let s = if cfg!(any(target_os = "android", target_os = "ios")) { fit.max(0.78) } else { fit.clamp(0.78 * self.dpi, 1.7 * self.dpi) };
         let sw = |i: Option<usize>| i.map(|i| lglass::canvas::rgba(SWATCHES[i]));
         let th = Theme::new(self.st.platform, self.dark(), 1.0).with_colors(sw(self.st.accent), sw(self.st.p1), sw(self.st.p2), self.st.strength);
         self.ui.th = th;
@@ -884,11 +887,34 @@ impl EventHandler for App {
                 }
             }
         }
+        if self.shot.tap && self.game.is_some() && (self.frame == 1 || self.frame == 2) {
+            let (wu, hu) = (self.fb.0 as f32 / self.ui.s, self.fb.1 as f32 / self.ui.s);
+            let (rows, cols) = {
+                let b = &self.game.as_ref().unwrap().view.board;
+                (b.rows, b.cols)
+            };
+            let (geo, ..) = self.geom(wu, hu, rows, cols);
+            let g = self.game.as_mut().unwrap();
+            g.view.board.turn = 0;
+            if let Some(e) = g.view.board.free_edges().first().cloned() {
+                let (a, b) = g.view.endpoints(e, geo);
+                let (x, y) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
+                if self.frame == 1 {
+                    println!("TAP: moves before = {}", self.game.as_ref().unwrap().view.board.history.len());
+                    self.touch_event(TouchPhase::Started, 0, x, y);
+                } else {
+                    self.touch_event(TouchPhase::Ended, 0, x, y);
+                }
+            }
+        }
         self.frame_body(dt);
         self.render();
         self.frame += 1;
+        if self.shot.tap && self.frame == 4 {
+            println!("TAP: moves after  = {}", self.game.as_ref().map(|g| g.view.board.history.len()).unwrap_or(0));
+        }
         if let Some(p) = self.shot.path.clone() {
-            if self.frame == 3 {
+            if self.frame == if self.shot.tap { 6 } else { 3 } {
                 let (w, h, px) = self.r.read_pixels(&mut *self.ctx);
                 #[cfg(not(target_arch = "wasm32"))]
                 lglass::save_png(&p, w, h, &px).expect("png");

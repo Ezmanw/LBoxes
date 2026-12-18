@@ -21,6 +21,7 @@ fn parse_args() -> app::ShotCfg {
     cfg.scene = get("--scene").unwrap_or_default();
     cfg.sheet = get("--sheet").unwrap_or_default();
     cfg.light = a.iter().any(|s| s == "--light");
+    cfg.tap = a.iter().any(|s| s == "--tap");
     cfg.theme = get("--theme").and_then(|t| match t.as_str() {
         "apple" | "glass" => Some(lglass::Platform::Apple),
         "fluent" => Some(lglass::Platform::Fluent),

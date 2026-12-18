@@ -29,6 +29,6 @@ min_sdk_version = 26
 target_sdk_version = 31
 version_code = 1
 version_name = "0.1.0"
-fullscreen = true
+fullscreen = false
 [package.metadata.android.activity_attributes]
 "android:exported" = "true"
