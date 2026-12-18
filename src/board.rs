@@ -99,7 +99,7 @@ impl BoardView {
             let t = t.clamp(0.1, 0.9);
             let (px, py) = (a[0] + dx * t, a[1] + dy * t);
             let d = ((x - px).powi(2) + (y - py).powi(2)).sqrt();
-            if d < g.cell * reach && best.map_or(true, |(bd, _)| d < bd) {
+            if d < g.cell * reach && best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, e));
             }
         }
@@ -127,11 +127,11 @@ impl BoardView {
             an.flash.step(dt);
         }
         if let Some(e) = ghost {
-            if !self.ghosts.contains_key(&e) {
+            self.ghosts.entry(e).or_insert_with(|| {
                 let mut gr = Spring::new(0.0, SpringCfg::LIQUID);
                 gr.set(1.0);
-                self.ghosts.insert(e, EdgeAnim { grow: gr, flash: Spring::new(0.0, SpringCfg::SMOOTH), sag: Spring2::new(0.0, 0.0, rope_cfg()), who: 0 });
-            }
+                EdgeAnim { grow: gr, flash: Spring::new(0.0, SpringCfg::SMOOTH), sag: Spring2::new(0.0, 0.0, rope_cfg()), who: 0 }
+            });
         }
         let gk: Vec<Edge> = self.ghosts.keys().cloned().collect();
         for e in gk {
@@ -212,7 +212,7 @@ impl BoardView {
             for c in 0..self.board.cols {
                 let Some(who) = self.board.box_owner(r, c) else { continue };
                 let b = &self.boxes[r * self.board.cols + c];
-                let pop = b.pop.x.max(0.0).min(1.0);
+                let pop = b.pop.x.clamp(0.0, 1.0);
                 let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
                 if pop < 0.02 {
                     continue;
@@ -279,7 +279,7 @@ impl BoardView {
             for c in 0..self.board.cols {
                 let Some(who) = self.board.box_owner(r, c) else { continue };
                 let b = &self.boxes[r * self.board.cols + c];
-                let pop = b.pop.x.max(0.0).min(1.0);
+                let pop = b.pop.x.clamp(0.0, 1.0);
                 let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
                 if pop < 0.02 {
                     continue;

@@ -266,7 +266,7 @@ impl App {
         let top = 112.0;
         let bottom = 96.0;
         let area_h = hu - top - bottom;
-        let cell = ((wu - 24.0) / (cols as f32 + 1.0)).min(area_h / (rows as f32 + 1.0)).min(112.0).max(20.0);
+        let cell = ((wu - 24.0) / (cols as f32 + 1.0)).min(area_h / (rows as f32 + 1.0)).clamp(20.0, 112.0);
         let cy = top + area_h * 0.5;
         let (bw, bh) = ((cols as f32 + 1.0) * cell, (rows as f32 + 1.0) * cell);
         let g = Geom { ox: (wu * 0.5 - cols as f32 * cell * 0.5) * s, oy: (cy - rows as f32 * cell * 0.5) * s, cell: cell * s };
@@ -522,7 +522,7 @@ impl App {
         if self.ui.icon_button(0, "g_set", wu - bx, top, 46.0, Icon::Gear) {
             self.settings_a.set(1.0);
         }
-        let cap_w = if apple { (wu - 180.0).min(380.0).max(220.0) } else { (wu - 40.0).min(420.0) };
+        let cap_w = if apple { (wu - 180.0).clamp(220.0, 380.0) } else { (wu - 40.0).min(420.0) };
         let cap_h = 60.0;
         if apple {
             let sh2 = Shape::pill(self.ui.gx(cx), self.ui.gy(row_y), cap_w * s, cap_h * s);
@@ -596,7 +596,7 @@ impl App {
         }
         // bottom bar
         let by = hu - 54.0;
-        let st_w = (wu - 170.0).min(320.0).max(160.0);
+        let st_w = (wu - 170.0).clamp(160.0, 320.0);
         let ai_turn = vs_ai && !human[turn];
         let status = if over { "Game over".to_string() } else if vs_ai { if ai_turn { "Computer is thinking…".into() } else { "Your turn — tap an edge".to_string() } } else { format!("{}'s turn", names[turn]) };
         if apple {
@@ -642,8 +642,7 @@ impl App {
                 g.edge_down = hover;
             }
             if released {
-                if human_turn && hover.is_some() && g.edge_down == hover {
-                    let e = hover.unwrap();
+                if let (true, Some(e)) = (human_turn && g.edge_down == hover, hover) {
                     let who = g.view.board.turn as usize;
                     let done = g.view.play(e);
                     if !done.is_empty() {

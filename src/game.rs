@@ -145,7 +145,7 @@ pub enum Level {
 // xorshift – tiny deterministic-friendly RNG, no deps (works on wasm).
 pub struct Rng(pub u64);
 impl Rng {
-    pub fn next(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -154,10 +154,10 @@ impl Rng {
         x
     }
     pub fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
+        (self.next_u64() % n.max(1) as u64) as usize
     }
     pub fn f(&mut self) -> f32 {
-        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 }
 
@@ -272,7 +272,7 @@ fn solve(b: &Board) -> Option<Edge> {
         let nm = mask | (1 << i);
         let done = sides.iter().filter(|&&s| s >> i & 1 == 1 && nm & s == s).count() as i32;
         let v = if done > 0 { done + val(nm, edges.len(), &sides, &mut memo) } else { -val(nm, edges.len(), &sides, &mut memo) };
-        if best.map_or(true, |(bv, _)| v > bv) {
+        if best.is_none_or(|(bv, _)| v > bv) {
             best = Some((v, *e));
         }
     }
@@ -311,6 +311,59 @@ mod tests {
             assert_eq!(b.scores[0] + b.scores[1], 9);
         }
     }
+    #[test]
+    fn undo_restores_everything() {
+        let mut b = Board::new(2, 2);
+        let mut rng = Rng(42);
+        let snapshot = (b.scores, b.turn, b.free_edges().len());
+        for _ in 0..6 {
+            let e = choose(&b, Level::Medium, &mut rng);
+            b.play(e);
+        }
+        while b.undo().is_some() {}
+        assert_eq!((b.scores, b.turn, b.free_edges().len()), snapshot);
+        assert!(b.boxes.iter().all(|x| x.is_none()));
+    }
+
+    #[test]
+    fn playing_a_taken_edge_is_rejected() {
+        let mut b = Board::new(2, 2);
+        assert!(b.play(Edge::H(0, 0)).is_some());
+        assert!(b.play(Edge::H(0, 0)).is_none());
+    }
+
+    #[test]
+    fn every_ai_move_is_legal_on_every_board_size() {
+        for n in 2..=6 {
+            for lv in [Level::Easy, Level::Medium, Level::Hard] {
+                let mut b = Board::new(n, n);
+                let mut rng = Rng(7 + n as u64);
+                let mut moves = 0;
+                while !b.is_over() {
+                    let e = choose(&b, lv, &mut rng);
+                    assert!(b.owner(e).is_none(), "AI chose a taken edge");
+                    b.play(e);
+                    moves += 1;
+                }
+                assert_eq!(moves, 2 * n * (n + 1));
+                assert_eq!(b.scores[0] + b.scores[1], (n * n) as u32);
+            }
+        }
+    }
+
+    #[test]
+    fn ai_always_takes_a_free_box_when_hard_and_nearly_done() {
+        // three sides of the only box are drawn: the capturing move must be chosen
+        let mut b = Board::new(1, 1);
+        b.play(Edge::H(0, 0));
+        b.play(Edge::H(1, 0));
+        b.play(Edge::V(0, 0));
+        let mut rng = Rng(1);
+        for lv in [Level::Medium, Level::Hard] {
+            assert_eq!(choose(&b, lv, &mut rng), Edge::V(0, 1));
+        }
+    }
+
     #[test]
     fn hard_beats_easy_mostly() {
         let mut wins = 0;

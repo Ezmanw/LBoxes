@@ -1,4 +1,5 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 pub mod app;
 pub mod board;

@@ -328,3 +328,54 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color {
     };
     [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0), 1.0]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsl_round_trips() {
+        for c in [[0.2, 0.5, 0.9, 1.0], [0.8, 0.1, 0.1, 1.0], [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0], [0.3, 0.3, 0.3, 1.0]] {
+            let (h, s, l) = rgb_to_hsl(c);
+            let b = hsl_to_rgb(h, s, l);
+            for i in 0..3 {
+                assert!((c[i] - b[i]).abs() < 0.01, "{c:?} -> {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn material3_surfaces_follow_the_accent_hue() {
+        let green = rgba(0x30D158);
+        for dark in [false, true] {
+            let base = Theme::new(Platform::Material3, dark, 1.0);
+            let seeded = base.with_colors(Some(green), None, None, 0.5);
+            let hue = |c: Color| rgb_to_hsl(c).0;
+            // the default purple surfaces must be replaced by green-ish ones, not just the accent
+            assert!((hue(seeded.surface) - hue(green)).abs() < 0.08, "surface hue {}", hue(seeded.surface));
+            assert!((hue(seeded.tonal) - hue(green)).abs() < 0.08);
+            assert!((hue(base.surface) - hue(seeded.surface)).abs() > 0.1);
+            // and the player colours follow the seed
+            assert_eq!(seeded.players[0], seeded.accent);
+        }
+    }
+
+    #[test]
+    fn explicit_player_colours_win_over_the_seed() {
+        let t = Theme::new(Platform::Material3, true, 1.0).with_colors(Some(rgba(0x30D158)), None, Some(rgba(0xFF375F)), 0.5);
+        assert_eq!(t.players[1], rgba(0xFF375F));
+    }
+
+    #[test]
+    fn only_apple_is_glass_and_every_theme_has_contrast() {
+        for p in Platform::ALL {
+            for dark in [false, true] {
+                let t = Theme::new(p, dark, 1.0);
+                assert_eq!(t.is_glass(), p == Platform::Apple);
+                let lum = |c: Color| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+                assert!((lum(t.text) - lum(t.bg)).abs() > 0.4, "{p:?} dark={dark}: text/background contrast too low");
+                assert!((lum(t.on_accent) - lum(t.accent)).abs() > 0.25, "{p:?} dark={dark}: label on accent unreadable");
+            }
+        }
+    }
+}
