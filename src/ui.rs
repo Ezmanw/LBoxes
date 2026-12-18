@@ -196,7 +196,7 @@ impl Ui {
         if kind == Kind::Primary {
             let ac = self.th.accent;
             let a = match self.th.platform {
-                lglass::Platform::Apple => 0.62,
+                lglass::Platform::Apple => 0.22 + 0.55 * self.th.tint_k,
                 lglass::Platform::Fluent => 0.92,
                 lglass::Platform::Gnome => 0.96,
                 lglass::Platform::Material3 => 0.96,
@@ -345,29 +345,33 @@ impl Ui {
             self.flat_toggle(layer, px, py, k, hov, press);
             return;
         }
-        let travel = tw * 0.5 - th_ * 0.5;
-        // track
-        let mut tm = self.th.mat;
+        // iOS 26 switch: a flat capsule track and a clear glass lens for the thumb (no glossy track).
+        let (tl, gl) = self.track_glass_layers(layer);
         let a = k.clamp(0.0, 1.0);
-        let base = tm.tint;
-        let tintc = [base[0] + (accent[0] - base[0]) * a, base[1] + (accent[1] - base[1]) * a, base[2] + (accent[2] - base[2]) * a, base[3] + (0.78 - base[3]) * a];
-        tm.tint = tintc;
-        tm.shadow[0] *= 0.5;
-        let track = self.ctrl_shape(px, py, tw, th_, 0.0);
-        self.glass(layer, Glass::new(track, tm));
-        // thumb: a clear lens that swells & stretches while held / moving
-        let thumb_w = th_ * (1.0 + 0.55 * press) * (1.0 + (wdg_vel(&self.w, id) * 0.0003).min(0.25));
-        let thumb_h = th_ * (0.9 + 0.35 * press);
+        let off = if self.th.dark { [1.0, 1.0, 1.0, 0.18] } else { [0.0, 0.0, 0.0, 0.10] };
+        let on = [accent[0], accent[1], accent[2], 0.92];
+        let tc = self.fade(mixc(off, on, a));
+        self.prim(tl, Prim::RRect { cx: px, cy: py, w: tw, h: th_, r: th_ * 0.5, col: tc });
+        let travel = tw * 0.5 - th_ * 0.5 - 2.0 * self.s;
+        let vel = wdg_vel(&self.w, id);
+        let thumb_w = th_ * (1.18 + 0.45 * press) * (1.0 + (vel * 0.0002).min(0.2));
+        let thumb_h = th_ * (0.86 + 0.32 * press);
         let tx = px + (k - 0.5) * 2.0 * travel;
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, 0.02 + 0.10 * (1.0 - press)];
-        mm.magnify = 1.0 + 0.25 * press;
+        mm.tint = [1.0, 1.0, 1.0, if self.th.dark { 0.10 } else { 0.55 } * (1.0 - 0.6 * press)];
+        mm.specular *= 0.55;
         mm.blur = 0.0;
-        let ts = match self.th.platform {
-            lglass::Platform::Apple | lglass::Platform::Material3 => Shape::pill(tx, py, thumb_w, thumb_h),
-            _ => Shape::pill(tx, py, thumb_w, thumb_h),
-        };
-        self.glass(layer, Glass::new(ts, mm).press(press));
+        mm.shadow[0] *= 0.5;
+        self.glass(gl, Glass::new(Shape::pill(tx, py, thumb_w, thumb_h), mm).press(press * 0.7));
+    }
+
+    /// Where a glass control puts its flat parts (below) and its glass (above).
+    fn track_glass_layers(&self, layer: usize) -> (usize, usize) {
+        if layer >= 1 {
+            (layer - 1, layer)
+        } else {
+            (0, 1)
+        }
     }
 
     pub fn slider(&mut self, layer: usize, name: &str, cx: f32, cy: f32, w: f32, val: &mut f32) {
@@ -392,26 +396,21 @@ impl Ui {
             return;
         }
         let tx = px - pw * 0.5 + pw * k;
-        let th_ = 8.0 * self.s;
-        let mut tm = self.th.mat;
-        tm.shadow[0] *= 0.3;
-        let track = Shape::pill(px, py, pw, th_);
-        self.glass(layer, Glass::new(track, tm));
-        // fill
+        let th_ = 6.0 * self.s;
+        let (tl, gl) = self.track_glass_layers(layer);
+        let off = if self.th.dark { [1.0, 1.0, 1.0, 0.18] } else { [0.0, 0.0, 0.0, 0.10] };
+        self.prim(tl, Prim::RRect { cx: px, cy: py, w: pw, h: th_, r: th_ * 0.5, col: self.fade(off) });
         let fw = (tx - (px - pw * 0.5)).max(0.0);
         if fw > 1.0 {
-            self.prim(layer, Prim::RRect { cx: px - pw * 0.5 + fw * 0.5, cy: py, w: fw, h: th_ * 0.62, r: th_ * 0.31, col: self.fade([accent[0], accent[1], accent[2], 0.9]) });
+            self.prim(tl, Prim::RRect { cx: px - pw * 0.5 + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.92]) });
         }
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, 0.03];
-        mm.magnify = 1.0 + 0.3 * press;
+        mm.tint = [1.0, 1.0, 1.0, if self.th.dark { 0.10 } else { 0.55 } * (1.0 - 0.6 * press)];
+        mm.specular *= 0.55;
         mm.blur = 0.0;
-        let (tw2, th2) = (34.0 * self.s * (1.0 + 0.5 * press), 26.0 * self.s * (1.0 + 0.3 * press));
-        let ts = match self.th.platform {
-            lglass::Platform::Apple | lglass::Platform::Material3 => Shape::pill(tx, py, tw2, th2),
-            _ => Shape::pill(tx, py, tw2, th2),
-        };
-        self.glass(layer, Glass::new(ts, mm).press(press));
+        mm.shadow[0] *= 0.5;
+        let (tw2, th2) = (30.0 * self.s * (1.0 + 0.45 * press), 22.0 * self.s * (1.0 + 0.3 * press));
+        self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press * 0.7));
     }
 
     /// Segmented control; returns true if the selection changed.
@@ -446,31 +445,31 @@ impl Ui {
             self.flat_segmented(layer, px, py, pw, ph, items, *sel, r);
             return changed;
         }
-        let mut bm = self.th.mat;
-        bm.shadow[0] *= 0.6;
-        let base = self.ctrl_shape(px, py, pw, ph, 0.0);
-        self.glass(layer, Glass::new(base, bm));
-        // thumb stretches with velocity, swells while pressed
+        let (tl, gl) = self.track_glass_layers(layer);
+        let off = if self.th.dark { [1.0, 1.0, 1.0, 0.12] } else { [0.0, 0.0, 0.0, 0.07] };
+        self.prim(tl, Prim::RRect { cx: px, cy: py, w: pw, h: ph, r: ph * 0.5, col: self.fade(off) });
+        // thumb: a clear glass lens that stretches with velocity and swells while pressed
         let stretch = 1.0 + (vx.abs() * 0.0007).min(0.5);
         let mut mm = self.th.mat;
         let ac = self.th.accent;
-        mm.tint = match self.th.platform {
-            lglass::Platform::Apple => [ac[0], ac[1], ac[2], 0.30],
-            _ => [ac[0], ac[1], ac[2], 0.92],
-        };
+        let k = self.th.tint_k;
+        mm.tint = [ac[0] * 0.5 + 0.5, ac[1] * 0.5 + 0.5, ac[2] * 0.5 + 0.5, 0.05 + 0.20 * k];
+        if !self.th.dark {
+            mm.tint = [ac[0], ac[1], ac[2], 0.10 + 0.25 * k];
+        } else {
+            mm.tint = [ac[0], ac[1], ac[2], 0.10 + 0.30 * k];
+        }
+        mm.specular *= 0.6;
         mm.blur = 0.0;
-        let (tw, th_) = (r[2] * stretch * (1.0 + 0.1 * press), r[3] * (1.0 + 0.12 * press) / stretch.sqrt());
-        let ts = match self.th.platform {
-            lglass::Platform::Apple => Shape::pill(r[0], r[1], tw, th_),
-            _ => Shape::pill(r[0], r[1], tw, th_),
-        };
-        self.glass(layer, Glass::new(ts, mm).press(press));
+        mm.shadow[0] *= 0.5;
+        let (tw, th_) = (r[2] * stretch * (1.0 + 0.08 * press), r[3] * (1.0 + 0.12 * press) / stretch.sqrt());
+        self.glass(gl, Glass::new(Shape::pill(r[0], r[1], tw, th_), mm).press(press * 0.7));
         for (i, it) in items.iter().enumerate() {
             let active = i == *sel;
-            let col = if active && self.th.platform != lglass::Platform::Apple { self.th.on_accent } else if active { tcol } else { tsec };
+            let col = if active { tcol } else { tsec };
             let f = if active { self.th.semi() } else { self.th.font };
             let p = Prim::Text { font: f, px: 15.0 * self.s, x: left + seg * (i as f32 + 0.5), y: py, s: it.to_string(), col: self.fade(col), al: Align::Center };
-            self.prim(layer, p);
+            self.prim(gl, p);
         }
         changed
     }
@@ -722,6 +721,37 @@ impl Ui {
             let t = t * self.s;
             self.st(layer, px, py, pw, ph, rr, t, c);
         }
+    }
+
+    /// Colour swatch; `None` colour = "theme default". Returns true when clicked.
+    pub fn swatch(&mut self, layer: usize, name: &str, cx: f32, cy: f32, d: f32, col: Option<Color>, selected: bool) -> bool {
+        let id = hid(name);
+        let (px, py, pd) = (self.gx(cx), self.gy(cy), d * self.s);
+        let inside = self.inside(px, py, pd * 1.25, pd * 1.25);
+        let (hover, held, clicked) = self.logic(id, layer, inside);
+        let (mx, my, dt) = (self.mx, self.my, self.dt);
+        let wdg = self.widget(id, px, py);
+        wdg.it.update(dt, (px, py), (mx, my), hover, held);
+        let sel_k = {
+            wdg.v.set(if selected { 1.0 } else { 0.0 });
+            wdg.v.step(dt);
+            wdg.v.x
+        };
+        let sc = 1.0 + 0.14 * wdg.it.hover.x + 0.1 * wdg.it.press.x;
+        let r = pd * 0.5 * sc;
+        let t = self.th.text;
+        match col {
+            Some(c) => self.fl(layer, Prim::Circle { cx: px, cy: py, r, col: self.fade([c[0], c[1], c[2], 1.0]) }),
+            None => {
+                self.fl(layer, Prim::Stroke { cx: px, cy: py, w: r * 2.0 - 2.0 * self.s, h: r * 2.0 - 2.0 * self.s, r: r - self.s, t: 1.5 * self.s, col: self.fade([t[0], t[1], t[2], 0.5]) });
+                self.fl(layer, Prim::Line { a: [px - r * 0.45, py + r * 0.45], b: [px + r * 0.45, py - r * 0.45], t: 1.5 * self.s, col: self.fade([t[0], t[1], t[2], 0.5]) });
+            }
+        }
+        if sel_k > 0.02 {
+            let rr = r + 4.0 * self.s * sel_k.min(1.0);
+            self.fl(layer, Prim::Stroke { cx: px, cy: py, w: rr * 2.0, h: rr * 2.0, r: rr, t: 2.0 * self.s, col: self.fade([t[0], t[1], t[2], 0.9 * sel_k.min(1.0)]) });
+        }
+        clicked
     }
 
     /// Card / slab behind content (board, hero). Glass on Apple, flat elsewhere.

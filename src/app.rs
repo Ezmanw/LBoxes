@@ -18,7 +18,10 @@ pub enum Scene {
 pub struct Settings {
     pub platform: Platform,
     pub appearance: usize, // 0 light, 1 dark, 2 system
-    pub strength: f32,     // slider 0..1 (0.5 = physical)
+    pub strength: f32,     // glass tint strength 0..1
+    pub accent: Option<usize>,
+    pub p1: Option<usize>,
+    pub p2: Option<usize>,
     pub motion: bool,
     pub native_platform: Platform,
 }
@@ -54,6 +57,7 @@ pub struct ShotCfg {
     pub light: bool,
     pub sheet: String,
     pub frames: u32,
+    pub colors: Option<[Option<usize>; 3]>,
 }
 
 pub struct App {
@@ -91,6 +95,9 @@ pub struct App {
     grav: [f32; 2],
 }
 
+/// Colour choices offered for the accent and each player.
+pub const SWATCHES: [u32; 8] = [0x0A84FF, 0x30D158, 0x40C8E0, 0xBF5AF2, 0xFF375F, 0xFF9F0A, 0xFFD60A, 0x8E8E93];
+
 fn fonts() -> Vec<&'static [u8]> {
     vec![
         include_bytes!("../assets/fonts/Inter-Regular.ttf"),
@@ -108,7 +115,13 @@ impl App {
         let r = GlassRenderer::new(&mut *ctx);
         let c = Canvas::new(&mut *ctx, &fonts());
         let native = crate::sensors::web_platform().unwrap_or_else(Platform::detect);
-        let st = Settings { platform: shot.theme.unwrap_or(native), appearance: if shot.path.is_some() { if shot.light { 0 } else { 1 } } else { 2 }, strength: 0.5, motion: true, native_platform: native };
+        let st = Settings { platform: shot.theme.unwrap_or(native), appearance: if shot.path.is_some() { if shot.light { 0 } else { 1 } } else { 2 }, strength: 0.5, accent: None, p1: None, p2: None, motion: true, native_platform: native };
+        let mut st = st;
+        if let Some(c) = shot.colors {
+            st.accent = c[0];
+            st.p1 = c[1];
+            st.p2 = c[2];
+        }
         let sys_dark = if shot.path.is_some() { None } else { crate::sensors::web_dark().or_else(theme::system_dark) };
         let th = Theme::new(st.platform, true, 1.0);
         let mut hero = BoardView::new(3, 3);
@@ -730,38 +743,65 @@ impl App {
         let th = self.ui.th;
         let a = self.settings_a.x.clamp(0.0, 1.0);
         let cx = wu * 0.5;
-        let dy = if th.is_glass() { 0.0 } else { -70.0 };
-        let h = (520.0f32 + dy).min(hu - 24.0);
+        let glass = th.is_glass();
+        let h = (if glass { 508.0f32 } else { 466.0f32 }).min(hu - 16.0);
         let cy = hu * 0.5;
         let top = cy - h * 0.5;
-        let w = 360.0f32.min(wu - 24.0);
+        let w = 360.0f32.min(wu - 16.0);
         self.panel(2, cx, cy, w, h, a);
         let iw = w - 52.0;
         let left = cx - iw * 0.5;
-        self.ui.text(3, th.bold(), 26.0, cx, top + 38.0, "Settings", th.text, Align::Center);
-        self.ui.text(3, th.semi(), 13.0, left, top + 80.0, "THEME", th.text2, Align::Left);
+        self.ui.text(3, th.bold(), 24.0, cx, top + 34.0, "Settings", th.text, Align::Center);
+        // theme
+        let native = if self.st.platform == self.st.native_platform { " · this device" } else { "" };
+        self.ui.text(3, th.semi(), 12.5, left, top + 76.0, "THEME", th.text2, Align::Left);
+        self.ui.text(3, th.font, 12.5, left + iw, top + 76.0, &format!("{}{}", self.st.platform.name(), native), th.text2, Align::Right);
         let mut idx = Platform::ALL.iter().position(|p| *p == self.st.platform).unwrap_or(0);
-        if self.ui.segmented(3, "t_theme", cx, top + 112.0, iw, 42.0, &["Glass", "Fluent", "GTK", "Material"], &mut idx) {
+        if self.ui.segmented(3, "t_theme", cx, top + 104.0, iw, 40.0, &["Glass", "Fluent", "GTK", "Material"], &mut idx) {
             self.st.platform = Platform::ALL[idx];
         }
-        let native = if self.st.platform == self.st.native_platform { "  ·  default on this device" } else { "" };
-        self.ui.text(3, th.font, 12.5, left, top + 146.0, &format!("{}{}", self.st.platform.name(), native), th.text2, Align::Left);
-        self.ui.text(3, th.semi(), 13.0, left, top + 184.0, "APPEARANCE", th.text2, Align::Left);
+        self.ui.text(3, th.semi(), 12.5, left, top + 152.0, "APPEARANCE", th.text2, Align::Left);
         let mut ap = self.st.appearance;
-        self.ui.segmented(3, "t_app", cx, top + 216.0, iw, 42.0, &["Light", "Dark", "System"], &mut ap);
+        self.ui.segmented(3, "t_app", cx, top + 180.0, iw, 40.0, &["Light", "Dark", "System"], &mut ap);
         self.st.appearance = ap;
-        if th.is_glass() {
-            self.ui.text(3, th.semi(), 13.0, left, top + 270.0, "GLASS STRENGTH", th.text2, Align::Left);
-            let mut v = self.st.strength;
-            self.ui.slider(3, "t_str", cx, top + 304.0, iw - 24.0, &mut v);
-            self.st.strength = v;
+        // colours
+        self.ui.text(3, th.semi(), 12.5, left, top + 230.0, "COLOUR", th.text2, Align::Left);
+        let rows: [(&str, usize); 3] = [("Accent", 0), ("You", 1), ("Opponent", 2)];
+        for (ri, (label, which)) in rows.iter().enumerate() {
+            let y = top + 258.0 + ri as f32 * 32.0;
+            self.ui.text(3, th.font, 14.0, left, y, label, th.text, Align::Left);
+            let cur = match which {
+                0 => self.st.accent,
+                1 => self.st.p1,
+                _ => self.st.p2,
+            };
+            for ci in 0..=SWATCHES.len() {
+                let x = left + 84.0 + ci as f32 * 25.0 + 10.0;
+                let (col, sel) = if ci == 0 { (None, cur.is_none()) } else { (Some(lglass::canvas::rgba(SWATCHES[ci - 1])), cur == Some(ci - 1)) };
+                if self.ui.swatch(3, &format!("sw{}_{}", which, ci), x, y, 20.0, col, sel) {
+                    let v = if ci == 0 { None } else { Some(ci - 1) };
+                    match which {
+                        0 => self.st.accent = v,
+                        1 => self.st.p1 = v,
+                        _ => self.st.p2 = v,
+                    }
+                }
+            }
         }
-        self.ui.text(3, th.font, 16.0, left, top + 356.0 + dy, "Tilt & shake", th.text, Align::Left);
-        self.ui.text(3, th.font, 12.0, left, top + 376.0 + dy, "Lines droop with gravity · shake to launch", th.text2, Align::Left);
+        let mut y = top + 258.0 + 3.0 * 32.0 + 6.0;
+        if glass {
+            self.ui.text(3, th.font, 14.0, left, y + 10.0, "Tint", th.text, Align::Left);
+            let mut v = self.st.strength;
+            self.ui.slider(3, "t_tint", left + 84.0 + (iw - 84.0) * 0.5, y + 10.0, iw - 84.0 - 24.0, &mut v);
+            self.st.strength = v;
+            y += 40.0;
+        }
+        self.ui.text(3, th.font, 15.0, left, y + 14.0, "Tilt & shake", th.text, Align::Left);
+        self.ui.text(3, th.font, 11.5, left, y + 33.0, "Lines droop with gravity · shake to launch", th.text2, Align::Left);
         let mut mo = self.st.motion;
-        self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, top + 364.0 + dy, &mut mo);
+        self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, y + 22.0, &mut mo);
         self.st.motion = mo;
-        if self.ui.button(3, "t_done", cx, top + h - 46.0, iw, 48.0, "Done", Kind::Primary) {
+        if self.ui.button(3, "t_done", cx, top + h - 38.0, iw, 46.0, "Done", Kind::Primary) {
             self.settings_a.set(0.0);
         }
     }
@@ -808,7 +848,8 @@ impl App {
         let (lw, lh) = (sw / self.dpi, sh / self.dpi);
         let zoom = (lw / 430.0).min(lh / 740.0).clamp(0.78, 1.7);
         let s = self.dpi * zoom;
-        let th = Theme::new(self.st.platform, self.dark(), 0.3 + self.st.strength * 1.4);
+        let sw = |i: Option<usize>| i.map(|i| lglass::canvas::rgba(SWATCHES[i]));
+        let th = Theme::new(self.st.platform, self.dark(), 1.0).with_colors(sw(self.st.accent), sw(self.st.p1), sw(self.st.p2), self.st.strength);
         self.ui.th = th;
         self.ui.begin(s, dt);
         self.sim(dt);

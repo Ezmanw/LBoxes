@@ -32,6 +32,12 @@ pub fn parse_args() -> app::ShotCfg {
             cfg.size = (w, h);
         }
     }
+    if let Some(c) = get("--colors") {
+        let v: Vec<Option<usize>> = c.split(',').map(|x| x.parse::<usize>().ok()).collect();
+        if v.len() == 3 {
+            cfg.colors = Some([v[0], v[1], v[2]]);
+        }
+    }
     if let Some(t) = get("--tilt") {
         let v: Vec<f32> = t.split(',').filter_map(|x| x.parse().ok()).collect();
         if v.len() == 2 {

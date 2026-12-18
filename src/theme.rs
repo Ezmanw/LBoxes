@@ -43,6 +43,8 @@ pub struct Theme {
     pub line_w: f32,
     pub title_weight: usize,
     pub panel_r: f32,
+    /// 0..1: how strongly colours tint glass (Apple).
+    pub tint_k: f32,
 }
 
 fn hx(h: u32) -> Color {
@@ -86,6 +88,7 @@ impl Theme {
             line_w: 1.0,
             title_weight: 2,
             panel_r: 12.0,
+            tint_k: 0.5,
         };
         match platform {
             Platform::Apple => Theme {
@@ -181,6 +184,32 @@ impl Theme {
                 ..base
             },
         }
+    }
+    /// Apply user colour choices (accent / player colours) on top of the platform defaults.
+    pub fn with_colors(mut self, accent: Option<Color>, p1: Option<Color>, p2: Option<Color>, tint_k: f32) -> Self {
+        self.tint_k = tint_k;
+        if let Some(a) = accent {
+            self.accent = a;
+            let lum = 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2];
+            self.on_accent = if lum > 0.62 { [0.0, 0.0, 0.0, 0.9] } else { [1.0, 1.0, 1.0, 1.0] };
+        }
+        if let Some(c) = p1 {
+            self.players[0] = c;
+        }
+        if let Some(c) = p2 {
+            self.players[1] = c;
+        }
+        if accent.is_some() || p1.is_some() || p2.is_some() {
+            let mixc = |a: Color, b: Color, t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 1.0];
+            for i in 0..2 {
+                let p = self.players[i];
+                if self.platform != Platform::Material3 || p1.is_some() || p2.is_some() {
+                    self.pc[i] = mixc(self.surface, p, if self.dark { 0.40 } else { 0.22 });
+                    self.on_pc[i] = if self.dark { mixc(p, [1.0; 4], 0.82) } else { mixc(p, [0.0, 0.0, 0.0, 1.0], 0.5) };
+                }
+            }
+        }
+        self
     }
     pub fn is_glass(&self) -> bool {
         self.platform == Platform::Apple

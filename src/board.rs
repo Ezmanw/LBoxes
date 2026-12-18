@@ -293,7 +293,7 @@ impl BoardView {
                 let col = th.players[who as usize];
                 let mut m = mat;
                 let ta = match th.platform {
-                    lglass::Platform::Apple => 0.74,
+                    lglass::Platform::Apple => 0.14 + 0.46 * th.tint_k,
                     lglass::Platform::Fluent => 0.62,
                     lglass::Platform::Gnome => 0.78,
                     lglass::Platform::Material3 => 0.72,
@@ -309,7 +309,7 @@ impl BoardView {
         }
         // placed edges
         let ta = match th.platform {
-            lglass::Platform::Apple => 0.78,
+            lglass::Platform::Apple => 0.20 + 0.56 * th.tint_k,
             lglass::Platform::Fluent => 0.80,
             lglass::Platform::Gnome => 0.92,
             lglass::Platform::Material3 => 0.90,
