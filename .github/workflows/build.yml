@@ -14,6 +14,9 @@ on:
       lglass_ref:
         description: "Lglass branch/tag to build against (default: same branch name, else main)"
         required: false
+      release_tag:
+        description: "Publish a GitHub Release with this tag (e.g. v1) from the selected branch, with every platform attached"
+        required: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -326,7 +329,7 @@ jobs:
             DotsAndBoxes-ios-unsigned.ipa
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     needs: [linux, windows, macos, web, android, ios]
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -337,7 +340,10 @@ jobs:
         run: ls -l artifacts
       - uses: softprops/action-gh-release@v2
         with:
-          name: "Dots & Boxes ${{ github.ref_name }}"
+          # tag push: use that tag. Manual run: create the tag (e.g. v1) at the commit that was built.
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: "Dots & Boxes ${{ inputs.release_tag || github.ref_name }}"
           generate_release_notes: true
           body: |
             Dots & Boxes on liquid glass (Lglass). Native look per platform; remembers your settings.
