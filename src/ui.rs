@@ -352,17 +352,21 @@ impl Ui {
         let on = [accent[0], accent[1], accent[2], 0.92];
         let tc = self.fade(mixc(off, on, a));
         self.prim(tl, Prim::RRect { cx: px, cy: py, w: tw, h: th_, r: th_ * 0.5, col: tc });
-        let travel = tw * 0.5 - th_ * 0.5 - 2.0 * self.s;
+        let inset = 2.5 * self.s;
+        let rest_h = th_ - 2.0 * inset;
+        let rest_w = rest_h * 1.38;
+        let travel = tw * 0.5 - rest_w * 0.5 - inset;
         let vel = wdg_vel(&self.w, id);
-        let thumb_w = th_ * (1.18 + 0.45 * press) * (1.0 + (vel * 0.0002).min(0.2));
-        let thumb_h = th_ * (0.86 + 0.32 * press);
+        let thumb_w = rest_w * (1.0 + 0.40 * press) * (1.0 + (vel * 0.0002).min(0.2));
+        let thumb_h = rest_h * (1.0 + 0.22 * press);
         let tx = px + (k - 0.5) * 2.0 * travel;
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, if self.th.dark { 0.10 } else { 0.55 } * (1.0 - 0.6 * press)];
-        mm.specular *= 0.55;
+        // rests as a near-white lens, clears up while pressed (as on iOS 26)
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.70 * press];
+        mm.specular *= 0.7;
         mm.blur = 0.0;
-        mm.shadow[0] *= 0.5;
-        self.glass(gl, Glass::new(Shape::pill(tx, py, thumb_w, thumb_h), mm).press(press * 0.7));
+        mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
+        self.glass(gl, Glass::new(Shape::pill(tx, py, thumb_w, thumb_h), mm).press(press * 0.6));
     }
 
     /// Where a glass control puts its flat parts (below) and its glass (above).
@@ -405,10 +409,10 @@ impl Ui {
             self.prim(tl, Prim::RRect { cx: px - pw * 0.5 + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.92]) });
         }
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, if self.th.dark { 0.10 } else { 0.55 } * (1.0 - 0.6 * press)];
-        mm.specular *= 0.55;
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.70 * press];
+        mm.specular *= 0.7;
         mm.blur = 0.0;
-        mm.shadow[0] *= 0.5;
+        mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
         let (tw2, th2) = (30.0 * self.s * (1.0 + 0.45 * press), 22.0 * self.s * (1.0 + 0.3 * press));
         self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press * 0.7));
     }
