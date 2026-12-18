@@ -62,6 +62,8 @@ pub struct ShotCfg {
     pub tap: bool,
     /// headless: press and hold a widget (id, x offset in px from its centre) from frame 1 on
     pub hold: Option<(String, f32)>,
+    /// headless: click a widget (press on frame 1, release on frame 2), then let the UI settle
+    pub click: Option<String>,
 }
 
 pub struct App {
@@ -632,7 +634,9 @@ impl App {
                     g.over_timer = 0.0;
                 }
                 g.over_timer += dt;
-                if g.over_timer > 1.1 && self.over_a.target < 0.5 {
+                // only while the game scene is active: after "Main Menu" the game fades out underneath
+                // and must not pop the sheet back open
+                if g.over_timer > 1.1 && self.over_a.target < 0.5 && self.scene == Scene::Game {
                     self.over_a.set(1.0);
                 }
             }
@@ -681,6 +685,9 @@ impl App {
         if self.ui.button(3, "o_menu", cx, cy + 114.0, 250.0, 44.0, "Main Menu", Kind::Normal) {
             self.over_a.set(0.0);
             self.scene = Scene::Menu;
+            if let Some(g) = self.game.as_mut() {
+                g.over_timer = -1.0e6; // never re-arm the sheet for this finished game
+            }
         }
     }
 
@@ -872,6 +879,19 @@ impl EventHandler for App {
                 }
             }
         }
+        if let Some(name) = self.shot.click.clone() {
+            if self.frame == 1 || self.frame == 2 {
+                if let Some(w) = self.ui.w.get(&hid(&name)) {
+                    let (x, y) = w.it.pos.pos();
+                    if self.frame == 1 {
+                        self.mouse_motion_event(x, y);
+                        self.mouse_button_down_event(MouseButton::Left, x, y);
+                    } else {
+                        self.mouse_button_up_event(MouseButton::Left, x, y);
+                    }
+                }
+            }
+        }
         if let Some((name, dx)) = self.shot.hold.clone() {
             if self.frame == 1 {
                 if let Some(w) = self.ui.w.get(&hid(&name)) {
@@ -908,7 +928,7 @@ impl EventHandler for App {
             println!("TAP: moves after  = {}", self.game.as_ref().map(|g| g.view.board.history.len()).unwrap_or(0));
         }
         if let Some(p) = self.shot.path.clone() {
-            if self.frame == if self.shot.tap || self.shot.hold.is_some() { 12 } else { 3 } {
+            if self.frame == if self.shot.click.is_some() { 150 } else if self.shot.tap || self.shot.hold.is_some() { 12 } else { 3 } {
                 let (w, h, px) = self.r.read_pixels(&mut *self.ctx);
                 #[cfg(not(target_arch = "wasm32"))]
                 lglass::save_png(&p, w, h, &px).expect("png");
