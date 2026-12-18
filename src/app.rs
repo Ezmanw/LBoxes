@@ -403,6 +403,56 @@ impl App {
         self.ui.sheet(layer, cx, cy, w, h);
     }
 
+    /// The app icon, rendered with Lglass itself (`--scene icon --size 1024x1024 --shot icon.png`).
+    fn build_icon(&mut self) {
+        use lglass::{Glass, Material, Shape};
+        let mut m = Material::liquid(true);
+        m.shadow[0] = 0.0;
+        m.refraction = 1.4;
+        m.blur = 0.12;
+        let blue = [0.04, 0.52, 1.0];
+        let orange = [1.0, 0.62, 0.04];
+        let p = |c: usize, r: usize| [512.0 + (c as f32 - 1.0) * 262.0, 512.0 + (r as f32 - 1.0) * 262.0];
+        // one finished box (blue) bounded by its four strings, plus a few more strings around it
+        let tint = |col: [f32; 3], a: f32| {
+            let mut mm = m;
+            mm.tint = [col[0], col[1], col[2], a];
+            mm
+        };
+        // two finished boxes on opposite corners (blue top-left, orange bottom-right), each bounded by its strings
+        let g0 = &mut self.ui.layers[0].glass;
+        let mid = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let c00 = mid(p(0, 0), p(1, 1));
+        let c11 = mid(p(1, 1), p(2, 2));
+        g0.push(Glass::new(Shape::rect(c00[0], c00[1], 262.0, 262.0, 8.0), tint(blue, 0.50)));
+        g0.push(Glass::new(Shape::rect(c11[0], c11[1], 262.0, 262.0, 8.0), tint(orange, 0.46)));
+        let strings: [([f32; 2], [f32; 2], [f32; 3]); 8] = [
+            (p(0, 0), p(1, 0), blue),
+            (p(0, 1), p(1, 1), orange),
+            (p(0, 0), p(0, 1), blue),
+            (p(1, 0), p(1, 1), orange),
+            (p(1, 1), p(2, 1), orange),
+            (p(1, 2), p(2, 2), blue),
+            (p(1, 1), p(1, 2), blue),
+            (p(2, 1), p(2, 2), orange),
+        ];
+        let g1 = &mut self.ui.layers[1].glass;
+        for (a, b, col) in strings {
+            g1.push(Glass::new(Shape::tube(a, b, [0.0, 0.0], 25.0), { let mut mm = tint(col, 0.72); mm.refraction = 1.5; mm }));
+        }
+        for r in 0..3 {
+            for c in 0..3 {
+                let q = p(c, r);
+                let mut mm = m;
+                mm.magnify = 1.2;
+                mm.blur = 0.0;
+                mm.tint = [1.0, 1.0, 1.0, 0.20];
+                g1.push(Glass::new(Shape::circle(q[0], q[1], 38.0), mm));
+            }
+        }
+        self.ui.s = 3.4;
+    }
+
     fn build_menu(&mut self, wu: f32, hu: f32) {
         let th = self.ui.th;
         let s = self.ui.s;
@@ -805,7 +855,23 @@ impl App {
         let (w, h) = self.fb;
         self.r.resize(&mut *self.ctx, w, h);
         let th = self.ui.th;
-        self.r.begin_scene(&mut *self.ctx, [th.bg[0], th.bg[1], th.bg[2]]);
+        if self.shot.scene == "icon" {
+            self.r.begin_scene(&mut *self.ctx, [0.02, 0.03, 0.05]);
+            self.r.backdrop(
+                &mut *self.ctx,
+                &lglass::BackdropParams {
+                    time: 3.0,
+                    base: [0.035, 0.04, 0.05],
+                    blobs: [[0.10, 0.32, 0.85, 0.34], [0.0, 0.0, 0.0, 0.0], [0.95, 0.52, 0.12, 0.26], [0.0, 0.0, 0.0, 0.0]],
+                    blob_size: 0.48,
+                    motion: 0.0,
+                    grid: 0.0,
+                    parallax: [0.0, 0.0],
+                },
+            );
+        } else {
+            self.r.begin_scene(&mut *self.ctx, [th.bg[0], th.bg[1], th.bg[2]]);
+        }
         self.r.end_pass(&mut *self.ctx);
         let s = self.ui.s;
         for li in 0..LAYERS {
@@ -848,7 +914,11 @@ impl App {
         self.ui.th = th;
         self.ui.begin(s, dt);
         self.sim(dt);
-        self.build_ui(dt);
+        if self.shot.scene == "icon" {
+            self.build_icon();
+        } else {
+            self.build_ui(dt);
+        }
         self.ui.end();
     }
 }

@@ -67,6 +67,11 @@ fn run() {
         sample_count: 1,
         window_resizable: true,
         platform: conf::Platform { apple_gfx_api: conf::AppleGfxApi::OpenGl, ..Default::default() },
+        icon: Some(conf::Icon {
+            small: *include_bytes!("../assets/icon/rgba16.bin"),
+            medium: *include_bytes!("../assets/icon/rgba32.bin"),
+            big: *include_bytes!("../assets/icon/rgba64.bin"),
+        }),
         ..Default::default()
     };
     start(conf, move || Box::new(app::App::new(cfg.clone())));

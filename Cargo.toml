@@ -13,6 +13,9 @@ path = "src/main.rs"
 # Cross-repo: CI checks both repos out side by side (see .github/workflows/build.yml).
 lglass = { path = "../Lglass" }
 
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -23,6 +26,8 @@ strip = true
 # cargo-quad-apk makes the Java launcher load lib<LAST SEGMENT>.so, so the last segment must equal the crate name.
 package_name = "app.dotsandboxes.lboxes"
 label = "Dots and Boxes"
+res = "android/res"
+icon = "@mipmap/ic_launcher"
 assets = "assets"
 build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 min_sdk_version = 26

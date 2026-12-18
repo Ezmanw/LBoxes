@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dots & Boxes
+GenericName=Board game
+Comment=Dots & Boxes with liquid-glass pieces and native platform themes
+Exec=lboxes
+Icon=lboxes
+Terminal=false
+Categories=Game;BoardGame;LogicGame;
+Keywords=dots;boxes;squares;puzzle;
