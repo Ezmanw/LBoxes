@@ -36,6 +36,7 @@ pub enum Icon {
     Undo,
     Gear,
     Shake,
+    Help,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -314,6 +315,10 @@ impl Ui {
                 line(self, [x - r * 0.55, y + r * 0.24], [x + r * 0.55, y + r * 0.24]);
                 self.prim(layer, Prim::Circle { cx: x - r * 0.18, cy: y - r * 0.24, r: r * 0.17, col });
                 self.prim(layer, Prim::Circle { cx: x + r * 0.2, cy: y + r * 0.24, r: r * 0.17, col });
+            }
+            Icon::Help => {
+                let f = self.th.bold();
+                self.prim(layer, Prim::Text { font: f, px: r * 1.15, x, y, s: "?".to_string(), col, al: Align::Center });
             }
             Icon::Shake => {
                 self.prim(layer, Prim::Stroke { cx: x, cy: y, w: r * 0.55, h: r * 0.9, r: r * 0.14, t, col });

@@ -130,6 +130,7 @@ pub struct App {
     game_a: Spring,
     setup_a: Spring,
     settings_a: Spring,
+    howto_a: Spring,
     over_a: Spring,
     game: Option<GameState>,
     hero: BoardView,
@@ -202,6 +203,7 @@ impl App {
             game_a: Spring::new(0.0, SpringCfg::new(0.45, 0.85)),
             setup_a: Spring::new(0.0, SpringCfg::new(0.4, 0.68)),
             settings_a: Spring::new(0.0, SpringCfg::new(0.4, 0.68)),
+            howto_a: Spring::new(0.0, SpringCfg::new(0.4, 0.68)),
             over_a: Spring::new(0.0, SpringCfg::new(0.45, 0.62)),
             game: None,
             hero,
@@ -286,6 +288,9 @@ impl App {
         }
         if self.shot.sheet == "settings" {
             self.settings_a.set(1.0);
+        }
+        if self.shot.sheet == "howto" {
+            self.howto_a.set(1.0);
         }
     }
 
@@ -391,7 +396,7 @@ impl App {
         self.game_a.set(if self.scene == Scene::Game { 1.0 } else { 0.0 });
         // Liquid Glass bounces; the other design systems ease without overshoot.
         let bouncy = self.ui.th.is_glass();
-        for s in [&mut self.menu_a, &mut self.game_a, &mut self.setup_a, &mut self.over_a, &mut self.settings_a] {
+        for s in [&mut self.menu_a, &mut self.game_a, &mut self.setup_a, &mut self.over_a, &mut self.settings_a, &mut self.howto_a] {
             s.cfg = if bouncy { SpringCfg::new(0.4, 0.68) } else { SpringCfg::new(0.22, 1.0) };
             s.step(dt);
         }
@@ -433,7 +438,7 @@ impl App {
         let s = self.ui.s;
         let (wu, hu) = (self.fb.0 as f32 / s, self.fb.1 as f32 / s);
         let th = self.ui.th;
-        let modal = self.setup_a.x > 0.02 || self.settings_a.x > 0.02 || self.over_a.x > 0.02 || self.setup_a.target > 0.5 || self.settings_a.target > 0.5;
+        let modal = self.setup_a.x > 0.02 || self.settings_a.x > 0.02 || self.howto_a.x > 0.02 || self.over_a.x > 0.02 || self.setup_a.target > 0.5 || self.settings_a.target > 0.5 || self.howto_a.target > 0.5;
         // ---- menu
         if self.menu_a.x > 0.01 {
             self.ui.a = self.menu_a.x.clamp(0.0, 1.0);
@@ -452,7 +457,7 @@ impl App {
         self.ui.oy = 0.0;
         self.ui.a = 1.0;
         // ---- modals
-        let dim = self.setup_a.x.max(self.settings_a.x).max(self.over_a.x * 0.8).clamp(0.0, 1.0);
+        let dim = self.setup_a.x.max(self.settings_a.x).max(self.howto_a.x).max(self.over_a.x * 0.8).clamp(0.0, 1.0);
         if dim > 0.01 {
             let sc = th.scrim;
             self.ui.prim(1, Prim::RRect { cx: wu * s * 0.5, cy: hu * s * 0.5, w: wu * s, h: hu * s, r: 0.0, col: [sc[0], sc[1], sc[2], sc[3] * dim] });
@@ -466,6 +471,9 @@ impl App {
         }
         if self.settings_a.x > 0.01 {
             self.build_settings(wu, hu);
+        }
+        if self.howto_a.x > 0.01 {
+            self.build_howto(wu, hu);
         }
         self.ui.ox = 0.0;
         self.ui.oy = 0.0;
@@ -559,6 +567,10 @@ impl App {
         }
         if self.ui.button(0, "m_set", cx, by + gap * 2.0, bw, 52.0, "Settings", Kind::Normal) {
             self.settings_a.set(1.0);
+        }
+        let (sat, _) = self.safe_insets();
+        if self.ui.icon_button(0, "m_help", wu - 36.0, 44.0 + sat, 46.0, Icon::Help) {
+            self.howto_a.set(1.0);
         }
         let hint = if self.motion.has_sensor { "Tilt your device — lines droop. Shake to launch." } else { "Right-drag or arrows to tilt · Space to shake" };
         let (_, sab) = self.safe_insets();
@@ -856,6 +868,36 @@ impl App {
             self.setup_a.set(0.0);
             let vs = self.setup.vs_ai;
             self.start_game(vs);
+        }
+    }
+
+    fn build_howto(&mut self, wu: f32, hu: f32) {
+        let th = self.ui.th;
+        let a = self.howto_a.x.clamp(0.0, 1.0);
+        let cx = wu * 0.5;
+        let h = 440.0f32.min(hu - 16.0);
+        let cy = hu * 0.5;
+        let top = cy - h * 0.5;
+        let w = 360.0f32.min(wu - 16.0);
+        self.panel(2, cx, cy, w, h, a);
+        let left = cx - (w - 52.0) * 0.5;
+        self.ui.text(3, th.bold(), 24.0, cx, top + 34.0, "How to play", th.text, Align::Center);
+        let rules: [(&str, &str); 4] = [
+            ("1", "Take turns drawing a line between two\nneighbouring dots."),
+            ("2", "Draw the fourth side of a box to claim it,\nand you go again."),
+            ("3", "When every box is taken, the player\nwith the most boxes wins."),
+            ("4", "Tilt your phone and the lines droop.\nShake it to launch the pieces."),
+        ];
+        for (i, (n, text)) in rules.iter().enumerate() {
+            let y = top + 92.0 + i as f32 * 66.0;
+            self.ui.card_rect(3, left + 14.0, y + 8.0, 28.0, 28.0, 14.0, th.accent, None);
+            self.ui.text(3, th.bold(), 15.0, left + 14.0, y + 8.0, n, th.on_accent, Align::Center);
+            for (li, line) in text.lines().enumerate() {
+                self.ui.text(3, th.font, 14.5, left + 40.0, y + li as f32 * 20.0, line, th.text, Align::Left);
+            }
+        }
+        if self.ui.button(3, "h_done", cx, top + h - 38.0, w - 52.0, 46.0, "Got it", Kind::Primary) {
+            self.howto_a.set(0.0);
         }
     }
 
@@ -1163,7 +1205,8 @@ impl EventHandler for App {
                 self.motion.virtual_shake(d, 1.2);
             }
             KeyCode::Escape => {
-                if self.setup_a.target > 0.5 || self.settings_a.target > 0.5 {
+                if self.setup_a.target > 0.5 || self.settings_a.target > 0.5 || self.howto_a.target > 0.5 {
+                    self.howto_a.set(0.0);
                     self.setup_a.set(0.0);
                     self.settings_a.set(0.0);
                 } else if self.scene == Scene::Game {
