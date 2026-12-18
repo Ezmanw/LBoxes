@@ -425,37 +425,32 @@ impl Ui {
             self.flat_slider(layer, px, py, pw, k, hov, press);
             return;
         }
-        let tx = px - pw * 0.5 + pw * k;
-        let th_ = 6.0 * self.s;
+        // The track (grey + accent fill) is drawn underneath; the popped-out thumb is a magnifying lens
+        // over it, so the fill is simply *seen through the glass*: no green in the lens at 0%, a full
+        // lens of green at 100%. The thumb centre travels inset by the popped half-width so that the
+        // lens always sits fully on the track, and the fill's leading edge moves 0..W with the value.
+        let s = self.s;
+        let left = px - pw * 0.5;
+        let hw = 33.0 * s;
+        let kk = k.clamp(0.0, 1.0);
+        let tx = left + hw + kk * (pw - 2.0 * hw);
+        let fill_end = left + kk * pw;
+        let th_ = 9.0 * s;
         let (tl, gl) = self.track_glass_layers(layer);
-        let off = if self.th.dark { [1.0, 1.0, 1.0, 0.18] } else { [0.0, 0.0, 0.0, 0.10] };
+        let off = if self.th.dark { [1.0, 1.0, 1.0, 0.20] } else { [0.0, 0.0, 0.0, 0.12] };
         self.prim(tl, Prim::RRect { cx: px, cy: py, w: pw, h: th_, r: th_ * 0.5, col: self.fade(off) });
-        let fw = (tx - (px - pw * 0.5)).max(0.0);
+        let fw = (fill_end - left).max(0.0);
         if fw > 1.0 {
-            self.prim(tl, Prim::RRect { cx: px - pw * 0.5 + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.92]) });
+            self.prim(tl, Prim::RRect { cx: left + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.95]) });
         }
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.42 * press];
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.76 * press];
         mm.specular *= 0.7;
         mm.blur = 0.0;
+        mm.magnify = 1.0 + 1.7 * press; // the lens enlarges the track beneath it
         mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
-        // the thumb pops out while held; inside it the value shows as a fill (empty at 0%, full at 100%)
-        let (tw2, th2) = (30.0 * self.s * (1.0 + 1.25 * press), 22.0 * self.s * (1.0 + 0.95 * press));
-        self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press * 0.7));
-        let pk = (press * 1.4 - 0.2).clamp(0.0, 1.0);
-        if pk > 0.02 {
-            let inset = 3.0 * self.s;
-            let (iw, ih) = (tw2 - 2.0 * inset, th2 - 2.0 * inset);
-            let kk = k.clamp(0.0, 1.0);
-            let fw = iw * kk;
-            if fw > 1.0 {
-                self.prim(gl, Prim::RRect { cx: tx - tw2 * 0.5 + inset + fw * 0.5, cy: py, w: fw, h: ih, r: (ih * 0.5).min(fw * 0.5), col: self.fade([accent[0], accent[1], accent[2], 0.86 * pk]) });
-            }
-            let pct = format!("{}%", (kk * 100.0).round() as i32);
-            let f = self.th.semi();
-            let tcol = if kk > 0.55 { self.th.on_accent } else { self.th.text };
-            self.prim(gl, Prim::Text { font: f, px: 13.0 * self.s, x: tx, y: py, s: pct, col: self.fade([tcol[0], tcol[1], tcol[2], pk]), al: Align::Center });
-        }
+        let (tw2, th2) = (30.0 * s * (1.0 + 1.2 * press), 22.0 * s * (1.0 + 1.0 * press));
+        self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press));
     }
 
     /// Segmented control; returns true if the selection changed.
