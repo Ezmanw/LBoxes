@@ -5,10 +5,6 @@ edition = "2021"
 description = "Dots & Boxes with Lglass liquid glass, springs, and native per-platform themes."
 license = "MIT OR Apache-2.0"
 
-[lib]
-name = "lboxes"
-crate-type = ["lib", "cdylib"]
-
 [[bin]]
 name = "lboxes"
 path = "src/main.rs"
@@ -27,7 +23,7 @@ strip = true
 package_name = "app.lboxes.dotsandboxes"
 label = "Dots and Boxes"
 assets = "assets"
-build_targets = ["aarch64-linux-android"]
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
 min_sdk_version = 26
 target_sdk_version = 31
 version_code = 1
