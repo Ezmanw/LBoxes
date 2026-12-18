@@ -300,7 +300,8 @@ impl App {
         if !self.st.motion {
             grav = [0.0, 0.0];
         } else if self.motion.has_sensor {
-            grav[1] += 0.0;
+            // A real sensor reports a full 1 g when upright; keep the sag natural, not exaggerated.
+            grav = [grav[0] * 0.38, grav[1] * 0.38];
         }
         self.grav = grav;
         let launch = if self.st.motion { self.motion.take_launch() } else { None };
