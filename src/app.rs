@@ -1,0 +1,926 @@
+use crate::board::{BoardView, Geom};
+use crate::game::{self, Edge, Level, Rng};
+use crate::theme::{self, Theme};
+use crate::ui::*;
+use lglass::canvas::*;
+use lglass::miniquad::*;
+use lglass::motion::Motion;
+use lglass::spring::*;
+use lglass::{Glass, GlassRenderer, Platform, Shape};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scene {
+    Menu,
+    Game,
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    pub platform: Platform,
+    pub appearance: usize, // 0 light, 1 dark, 2 system
+    pub strength: f32,     // slider 0..1 (0.5 = physical)
+    pub motion: bool,
+    pub native_platform: Platform,
+}
+
+pub struct Setup {
+    pub size: usize,
+    pub level: usize,
+    pub first: bool,
+    pub vs_ai: bool,
+}
+
+struct GameState {
+    view: BoardView,
+    vs_ai: bool,
+    level: Level,
+    human: [bool; 2],
+    names: [String; 2],
+    ai_timer: f32,
+    ai_pick: Option<Edge>,
+    over_timer: f32,
+    pulse: [Spring; 2],
+    bubble: SpringRect,
+    edge_down: Option<Edge>,
+}
+
+#[derive(Default, Clone)]
+pub struct ShotCfg {
+    pub path: Option<String>,
+    pub scene: String,
+    pub tilt: Option<[f32; 2]>,
+    pub size: (i32, i32),
+    pub theme: Option<Platform>,
+    pub light: bool,
+    pub sheet: String,
+    pub frames: u32,
+}
+
+pub struct App {
+    ctx: Box<dyn RenderingBackend>,
+    r: GlassRenderer,
+    c: Canvas,
+    ui: Ui,
+    st: Settings,
+    setup: Setup,
+    scene: Scene,
+    menu_a: Spring,
+    game_a: Spring,
+    setup_a: Spring,
+    settings_a: Spring,
+    over_a: Spring,
+    game: Option<GameState>,
+    hero: BoardView,
+    hero_script: Vec<Edge>,
+    hero_i: usize,
+    hero_t: f32,
+    motion: Motion,
+    rng: Rng,
+    time: f32,
+    last: f64,
+    sys_dark: Option<bool>,
+    keys: [bool; 4],
+    rdrag: Option<(f32, f32)>,
+    touch: bool,
+    par: Spring2,
+    bubbles: Vec<[f32; 6]>,
+    shot: ShotCfg,
+    frame: u32,
+    fb: (u32, u32),
+    dpi: f32,
+    grav: [f32; 2],
+}
+
+fn fonts() -> Vec<&'static [u8]> {
+    vec![
+        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+        include_bytes!("../assets/fonts/Roboto-Regular.ttf"),
+        include_bytes!("../assets/fonts/Roboto-Medium.ttf"),
+        include_bytes!("../assets/fonts/Roboto-Bold.ttf"),
+    ]
+}
+
+impl App {
+    pub fn new(shot: ShotCfg) -> Self {
+        let mut ctx = window::new_rendering_backend();
+        let r = GlassRenderer::new(&mut *ctx);
+        let c = Canvas::new(&mut *ctx, &fonts());
+        let native = crate::sensors::web_platform().unwrap_or_else(Platform::detect);
+        let st = Settings { platform: shot.theme.unwrap_or(native), appearance: if shot.path.is_some() { if shot.light { 0 } else { 1 } } else { 2 }, strength: 0.5, motion: true, native_platform: native };
+        let sys_dark = if shot.path.is_some() { None } else { crate::sensors::web_dark().or_else(theme::system_dark) };
+        let th = Theme::new(st.platform, true, 1.0);
+        let mut hero = BoardView::new(3, 3);
+        hero.labels = ["A".into(), "B".into()];
+        // scripted showcase game for the menu
+        let script = vec![
+            Edge::H(0, 0), Edge::V(0, 0), Edge::H(1, 0), Edge::V(0, 1), Edge::H(0, 1), Edge::V(1, 1), Edge::H(1, 1), Edge::V(1, 0),
+            Edge::V(0, 2), Edge::H(0, 2), Edge::H(1, 2), Edge::V(1, 3), Edge::V(0, 3), Edge::H(2, 0), Edge::V(2, 0), Edge::H(3, 0),
+        ];
+        let mut app = Self {
+            ctx,
+            r,
+            c,
+            ui: Ui::new(th),
+            st,
+            setup: Setup { size: 1, level: 1, first: true, vs_ai: true },
+            scene: Scene::Menu,
+            menu_a: Spring::new(1.0, SpringCfg::new(0.45, 0.85)),
+            game_a: Spring::new(0.0, SpringCfg::new(0.45, 0.85)),
+            setup_a: Spring::new(0.0, SpringCfg::new(0.4, 0.68)),
+            settings_a: Spring::new(0.0, SpringCfg::new(0.4, 0.68)),
+            over_a: Spring::new(0.0, SpringCfg::new(0.45, 0.62)),
+            game: None,
+            hero,
+            hero_script: script,
+            hero_i: 0,
+            hero_t: 0.0,
+            motion: Motion::new(),
+            rng: Rng(0x2545F4914F6CDD1D),
+            time: 0.0,
+            last: date::now(),
+            sys_dark,
+            keys: [false; 4],
+            rdrag: None,
+            touch: false,
+            par: Spring2::new(0.0, 0.0, SpringCfg::new(0.8, 0.8)),
+            bubbles: vec![],
+            shot,
+            frame: 0,
+            fb: (0, 0),
+            dpi: 1.0,
+            grav: [0.0, 0.1],
+        };
+        app.apply_shot_scene();
+        app
+    }
+
+    fn dark(&self) -> bool {
+        match self.st.appearance {
+            0 => false,
+            1 => true,
+            _ => self.sys_dark.unwrap_or(true),
+        }
+    }
+
+    fn apply_shot_scene(&mut self) {
+        let sc = self.shot.scene.clone();
+        if sc.is_empty() {
+            return;
+        }
+        match sc.as_str() {
+            "game" | "over" | "setup" | "settings" => {
+                if sc == "game" || sc == "over" {
+                    self.setup.size = 1;
+                    self.start_game(true);
+                    let g = self.game.as_mut().unwrap();
+                    let mut rng = Rng(0xC0FFEE);
+                    let total = g.view.board.all_edges().len();
+                    let target = if sc == "over" { total } else { total * 6 / 10 };
+                    for _ in 0..target {
+                        if g.view.board.is_over() {
+                            break;
+                        }
+                        let lv = if g.view.board.turn == 0 { Level::Hard } else { Level::Medium };
+                        let e = game::choose(&g.view.board, lv, &mut rng);
+                        g.view.play(e);
+                    }
+                    g.human = [true, false];
+                    self.scene = Scene::Game;
+                    self.menu_a.snap(0.0);
+                    self.game_a.snap(1.0);
+                    if sc == "over" {
+                        g.over_timer = 2.0;
+                    }
+                } else if sc == "setup" {
+                    self.setup_a.set(1.0);
+                } else {
+                    self.settings_a.set(1.0);
+                }
+            }
+            _ => {}
+        }
+        if self.shot.sheet == "setup" {
+            self.setup_a.set(1.0);
+        }
+        if self.shot.sheet == "settings" {
+            self.settings_a.set(1.0);
+        }
+    }
+
+    fn start_game(&mut self, vs_ai: bool) {
+        let n = 3 + self.setup.size;
+        let mut view = BoardView::new(n, n);
+        let level = [Level::Easy, Level::Medium, Level::Hard][self.setup.level];
+        let (human, names): ([bool; 2], [String; 2]) = if vs_ai {
+            if self.setup.first {
+                ([true, false], ["You".into(), "Computer".into()])
+            } else {
+                ([false, true], ["Computer".into(), "You".into()])
+            }
+        } else {
+            ([true, true], ["Player 1".into(), "Player 2".into()])
+        };
+        view.labels = if vs_ai {
+            if self.setup.first { ["Y".into(), "C".into()] } else { ["C".into(), "Y".into()] }
+        } else {
+            ["1".into(), "2".into()]
+        };
+        self.game = Some(GameState {
+            view,
+            vs_ai,
+            level,
+            human,
+            names,
+            ai_timer: 0.0,
+            ai_pick: None,
+            over_timer: -1.0,
+            pulse: [Spring::new(0.0, SpringCfg::BOUNCY), Spring::new(0.0, SpringCfg::BOUNCY)],
+            bubble: SpringRect::new([0.0, 0.0, 10.0, 10.0], SpringCfg::new(0.38, 0.55)),
+            edge_down: None,
+        });
+        self.over_a.snap(0.0);
+        self.bubbles.clear();
+        self.scene = Scene::Game;
+    }
+
+    fn geom(&self, wu: f32, hu: f32, rows: usize, cols: usize) -> (Geom, f32, f32, f32, f32) {
+        let s = self.ui.s;
+        let top = 112.0;
+        let bottom = 96.0;
+        let area_h = hu - top - bottom;
+        let cell = ((wu - 24.0) / (cols as f32 + 1.0)).min(area_h / (rows as f32 + 1.0)).min(112.0).max(20.0);
+        let cy = top + area_h * 0.5;
+        let (bw, bh) = ((cols as f32 + 1.0) * cell, (rows as f32 + 1.0) * cell);
+        let g = Geom { ox: (wu * 0.5 - cols as f32 * cell * 0.5) * s, oy: (cy - rows as f32 * cell * 0.5) * s, cell: cell * s };
+        (g, wu * 0.5, cy, bw, bh)
+    }
+
+    // ---------------------------------------------------------------- simulation + UI building
+    fn sim(&mut self, dt: f32) {
+        self.time += dt;
+        let (fw, fh) = (self.fb.0 as f32, self.fb.1 as f32);
+        // motion: sensors if present, else keyboard / right-drag virtual tilt + idle sway
+        let kx = (self.keys[3] as i32 - self.keys[2] as i32) as f32;
+        let ky = (self.keys[1] as i32 - self.keys[0] as i32) as f32;
+        let mut tilt = [kx * 0.9, ky * 0.9];
+        if let Some(d) = self.rdrag {
+            tilt = [((self.ui.mx - d.0) / (fw * 0.25)).clamp(-1.0, 1.0), ((self.ui.my - d.1) / (fh * 0.25)).clamp(-1.0, 1.0)];
+        }
+        if let Some(t) = self.shot.tilt {
+            tilt = t;
+        }
+        if !self.motion.has_sensor {
+            self.motion.virtual_tilt(tilt[0], tilt[1]);
+        }
+        if let Some(m) = crate::sensors::poll() {
+            self.motion.feed_gravity(m[0], m[1], m[2]);
+            self.motion.feed_accel(m[3], m[4], m[5]);
+        }
+        self.motion.update(dt);
+        let mut grav = self.motion.gravity;
+        if !self.motion.has_sensor {
+            grav[0] += 0.07 * (self.time * 0.8).sin();
+            grav[1] += 0.12 + 0.04 * (self.time * 1.1).cos();
+        }
+        if !self.st.motion {
+            grav = [0.0, 0.0];
+        } else if self.motion.has_sensor {
+            grav[1] += 0.0;
+        }
+        self.grav = grav;
+        let launch = if self.st.motion { self.motion.take_launch() } else { None };
+        // parallax backdrop
+        let (px, py) = ((self.ui.mx / fw.max(1.0) - 0.5) * 18.0 + grav[0] * 14.0, (self.ui.my / fh.max(1.0) - 0.5) * 18.0 + grav[1] * 10.0);
+        self.par.set(if self.touch && !self.ui.down { 0.0 } else { px }, if self.touch && !self.ui.down { 0.0 } else { py });
+        self.par.step(dt);
+        self.menu_a.set(if self.scene == Scene::Menu { 1.0 } else { 0.0 });
+        self.game_a.set(if self.scene == Scene::Game { 1.0 } else { 0.0 });
+        for s in [&mut self.menu_a, &mut self.game_a, &mut self.setup_a, &mut self.over_a, &mut self.settings_a] {
+            s.step(dt);
+        }
+        // hero loop
+        self.hero_t += dt;
+        if self.hero_t > 0.55 {
+            self.hero_t = 0.0;
+            if self.hero_i < self.hero_script.len() {
+                let e = self.hero_script[self.hero_i];
+                self.hero.play(e);
+                self.hero_i += 1;
+            } else if self.hero_i < self.hero_script.len() + 5 {
+                self.hero_i += 1;
+            } else {
+                self.hero = BoardView::new(3, 3);
+                self.hero.labels = ["A".into(), "B".into()];
+                self.hero_i = 0;
+            }
+        }
+        let cellh = 52.0 * self.ui.s;
+        if let Some(l) = launch {
+            self.hero.launch(l.dir, l.strength, &mut self.rng, cellh);
+            if let Some(g) = self.game.as_mut() {
+                let cell = 56.0 * self.ui.s;
+                g.view.launch(l.dir, l.strength, &mut self.rng, cell);
+            }
+        }
+        let hg = self.hero_geom();
+        self.hero.update(dt, hg, grav, None);
+        // bubbles
+        for b in self.bubbles.iter_mut() {
+            b[0] += b[2] * dt;
+            b[1] += b[3] * dt;
+            b[3] -= 12.0 * dt;
+            b[5] -= dt;
+        }
+        self.bubbles.retain(|b| b[5] > 0.0);
+    }
+
+    fn hero_geom(&self) -> Geom {
+        let (wu, hu) = (self.fb.0 as f32 / self.ui.s, self.fb.1 as f32 / self.ui.s);
+        let cell = (hu * 0.105).clamp(40.0, 64.0).min((wu - 80.0) / 4.0);
+        Geom { ox: (wu * 0.5 - 1.5 * cell) * self.ui.s, oy: (hu * 0.40 - 1.5 * cell) * self.ui.s, cell: cell * self.ui.s }
+    }
+
+    fn build_ui(&mut self, dt: f32) {
+        let s = self.ui.s;
+        let (wu, hu) = (self.fb.0 as f32 / s, self.fb.1 as f32 / s);
+        let th = self.ui.th;
+        let modal = self.setup_a.x > 0.02 || self.settings_a.x > 0.02 || self.over_a.x > 0.02 || self.setup_a.target > 0.5 || self.settings_a.target > 0.5;
+        // ---- menu
+        if self.menu_a.x > 0.01 {
+            self.ui.a = self.menu_a.x.clamp(0.0, 1.0);
+            self.ui.oy = (1.0 - self.menu_a.x) * -24.0;
+            self.ui.block = if modal { 2 } else { 0 };
+            self.build_menu(wu, hu);
+        }
+        // ---- game
+        if self.game_a.x > 0.01 && self.game.is_some() {
+            self.ui.a = self.game_a.x.clamp(0.0, 1.0);
+            self.ui.oy = (1.0 - self.game_a.x) * 24.0;
+            self.ui.block = if modal { 2 } else { 0 };
+            self.build_game(wu, hu, dt);
+        }
+        self.ui.ox = 0.0;
+        self.ui.oy = 0.0;
+        self.ui.a = 1.0;
+        // ---- modals
+        let dim = self.setup_a.x.max(self.settings_a.x).max(self.over_a.x * 0.8).clamp(0.0, 1.0);
+        if dim > 0.01 {
+            let sc = th.scrim;
+            self.ui.prim(1, Prim::RRect { cx: wu * s * 0.5, cy: hu * s * 0.5, w: wu * s, h: hu * s, r: 0.0, col: [sc[0], sc[1], sc[2], sc[3] * dim] });
+        }
+        self.ui.block = 2;
+        if self.over_a.x > 0.01 {
+            self.build_over(wu, hu);
+        }
+        if self.setup_a.x > 0.01 {
+            self.build_setup(wu, hu);
+        }
+        if self.settings_a.x > 0.01 {
+            self.build_settings(wu, hu);
+        }
+        self.ui.ox = 0.0;
+        self.ui.oy = 0.0;
+        self.ui.a = 1.0;
+        for b in self.bubbles.clone() {
+            let a = (b[5] / 2.0).clamp(0.0, 1.0);
+            let m = th.mat;
+            self.ui.glass(3, Glass::new(Shape::circle(b[0], b[1], b[4] * s), m.with_magnify(1.2)).opacity(a));
+        }
+    }
+
+    fn panel(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, a: f32) {
+        let s = self.ui.s;
+        let th = self.ui.th;
+        let r = match th.platform {
+            Platform::Apple => th.panel_r,
+            _ => th.panel_r,
+        };
+        self.ui.a = a;
+        self.ui.oy = (1.0 - a) * 36.0;
+        let shape = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(cx), self.ui.gy(cy), w * s, h * s, r * s) } else { Shape::rect(self.ui.gx(cx), self.ui.gy(cy), w * s, h * s, r * s) };
+        // Sheets use the heavier "regular" glass: strong blur + tint so text stays legible.
+        let mut m = th.mat;
+        m.shadow[0] = (m.shadow[0] * 1.4).min(0.65);
+        m.shadow[2] += 16.0;
+        m.blur = m.blur.max(0.9);
+        let (tc, ta) = if th.dark { ([0.02, 0.07, 0.05], 0.62) } else { ([0.96, 1.0, 0.97], 0.66) };
+        if th.platform == Platform::Apple {
+            m.tint = [tc[0], tc[1], tc[2], ta];
+            m.refraction *= 0.7;
+        }
+        self.ui.glass(layer, Glass::new(shape, m));
+    }
+
+    fn build_menu(&mut self, wu: f32, hu: f32) {
+        let th = self.ui.th;
+        let s = self.ui.s;
+        let cx = wu * 0.5;
+        // hero board on a glass slab
+        let hg = self.hero_geom();
+        let cell = hg.cell / s;
+        let (hcx, hcy) = (hg.ox / s + 1.5 * cell, hg.oy / s + 1.5 * cell);
+        let (pw, ph) = (cell * 4.2, cell * 4.2);
+        let sh = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(hcx), self.ui.gy(hcy), pw * s, ph * s, th.panel_r * s) } else { Shape::rect(self.ui.gx(hcx), self.ui.gy(hcy), pw * s, ph * s, th.panel_r * s) };
+        let mut m = th.mat;
+        m.shadow[0] = (m.shadow[0] * 1.2).min(0.6);
+        m.shadow[2] += 12.0;
+        self.ui.glass(0, Glass::new(sh, m));
+        let (ox, oy) = (self.ui.ox * s, self.ui.oy * s);
+        let g2 = Geom { ox: hg.ox + ox, oy: hg.oy + oy, cell: hg.cell };
+        self.hero.draw(&mut self.ui, g2, 1, th.players[0], false, None);
+        // title
+        let title_y = (hcy - ph * 0.5 - 62.0).max(46.0);
+        self.ui.text(0, th.bold(), 44.0, cx, title_y, "Dots & Boxes", th.text, Align::Center);
+        self.ui.text(0, th.font, 15.0, cx, title_y + 34.0, &format!("{} edition", th.platform.name()), th.text2, Align::Center);
+        // buttons
+        let by = hcy + ph * 0.5 + 56.0;
+        let bw = 280.0f32.min(wu - 56.0);
+        let gap = 62.0;
+        if self.ui.button(0, "m_play", cx, by, bw, 52.0, "Play vs Computer", Kind::Primary) {
+            self.setup.vs_ai = true;
+            self.setup_a.set(1.0);
+        }
+        if self.ui.button(0, "m_pass", cx, by + gap, bw, 52.0, "Pass & Play", Kind::Normal) {
+            self.setup.vs_ai = false;
+            self.setup_a.set(1.0);
+        }
+        if self.ui.button(0, "m_set", cx, by + gap * 2.0, bw, 52.0, "Settings", Kind::Normal) {
+            self.settings_a.set(1.0);
+        }
+        let hint = if self.motion.has_sensor { "Tilt your device — lines droop. Shake to launch." } else { "Right-drag or arrows to tilt · Space to shake" };
+        self.ui.text(0, th.font, 13.0, cx, hu - 22.0, hint, th.text2, Align::Center);
+    }
+
+    fn build_game(&mut self, wu: f32, hu: f32, dt: f32) {
+        let th = self.ui.th;
+        let s = self.ui.s;
+        let (rows, cols) = {
+            let g = self.game.as_ref().unwrap();
+            (g.view.board.rows, g.view.board.cols)
+        };
+        let (geo, bcx, bcy, bw, bh) = self.geom(wu, hu, rows, cols);
+        let cx = wu * 0.5;
+        let modal = self.setup_a.x > 0.02 || self.settings_a.x > 0.02;
+        // board slab
+        let shape = if th.platform == Platform::Apple { Shape::squircle(self.ui.gx(bcx), self.ui.gy(bcy), bw * s, bh * s, th.panel_r * s) } else { Shape::rect(self.ui.gx(bcx), self.ui.gy(bcy), bw * s, bh * s, th.panel_r * s) };
+        let mut m = th.mat;
+        m.shadow[0] = (m.shadow[0] * 1.2).min(0.6);
+        m.shadow[2] += 12.0;
+        self.ui.glass(0, Glass::new(shape, m));
+        // top bar
+        let top = 52.0;
+        if self.ui.icon_button(0, "g_back", 36.0, top, 46.0, Icon::Back) {
+            self.scene = Scene::Menu;
+        }
+        if self.ui.icon_button(0, "g_set", wu - 36.0, top, 46.0, Icon::Gear) {
+            self.settings_a.set(1.0);
+        }
+        let cap_w = (wu - 180.0).min(380.0).max(220.0);
+        let cap_h = 60.0;
+        let sh2 = Shape::pill(self.ui.gx(cx), self.ui.gy(top), cap_w * s, cap_h * s);
+        let mut cm = th.mat;
+        cm.shadow[0] *= 0.8;
+        self.ui.glass(0, Glass::new(sh2, cm));
+        // game borrow
+        let (turn, scores, over, names, vs_ai, human) = {
+            let g = self.game.as_ref().unwrap();
+            (g.view.board.turn as usize, g.view.board.scores, g.view.board.is_over(), g.names.clone(), g.vs_ai, g.human)
+        };
+        {
+            let g = self.game.as_mut().unwrap();
+            let half = cap_w * 0.5;
+            let tx = if turn == 0 { cx - half * 0.5 } else { cx + half * 0.5 };
+            let target = [(tx) * s, (top + self.ui.oy) * s, (half - 6.0) * s, (cap_h - 8.0) * s];
+            if g.bubble.get()[2] < 20.0 {
+                g.bubble.snap(target);
+            }
+            g.bubble.set(target);
+            g.bubble.step(dt);
+            for p in g.pulse.iter_mut() {
+                p.step(dt);
+            }
+        }
+        {
+            let g = self.game.as_ref().unwrap();
+            let r = g.bubble.get();
+            let col = th.players[turn];
+            let mut bm = th.mat;
+            bm.tint = [col[0], col[1], col[2], if th.platform == Platform::Apple { 0.42 } else { 0.9 }];
+            bm.blur = 0.0;
+            let vx = g.bubble.c.x.v;
+            let stretch = 1.0 + (vx.abs() * 0.0006).min(0.45);
+            let bs = if over { Shape::pill(r[0], r[1], r[2] * 0.0, r[3] * 0.0) } else { Shape::pill(r[0], r[1], r[2] * stretch, r[3] / stretch.sqrt()) };
+            if !over {
+                self.ui.glass(1, Glass::new(bs, bm).press(0.0));
+            }
+        }
+        for i in 0..2 {
+            let x = if i == 0 { cx - cap_w * 0.25 } else { cx + cap_w * 0.25 };
+            let pulse = self.game.as_ref().unwrap().pulse[i].x;
+            let name = names[i].clone();
+            let on_bubble = turn == i && !over;
+            let col = if on_bubble && th.platform != Platform::Apple { th.on_accent } else { th.text };
+            self.ui.text(1, th.font, 12.5, x, top - 14.0, &name, [col[0], col[1], col[2], 0.8], Align::Center);
+            self.ui.text(1, th.bold(), 24.0 * (1.0 + 0.35 * pulse.clamp(-0.3, 1.0)), x, top + 9.0, &scores[i].to_string(), col, Align::Center);
+            let pc = th.players[i];
+            self.ui.prim(1, Prim::Circle { cx: self.ui.gx(if i == 0 { x - cap_w * 0.25 + 18.0 } else { x + cap_w * 0.25 - 18.0 }), cy: self.ui.gy(top), r: 4.5 * s, col: [pc[0], pc[1], pc[2], self.ui.a] });
+        }
+        // bottom bar
+        let by = hu - 54.0;
+        let st_w = (wu - 170.0).min(320.0).max(160.0);
+        let ai_turn = vs_ai && !human[turn];
+        let status = if over { "Game over".to_string() } else if vs_ai { if ai_turn { "Computer is thinking…".into() } else { "Your turn — tap an edge".to_string() } } else { format!("{}'s turn", names[turn]) };
+        let sp = Shape::pill(self.ui.gx(cx), self.ui.gy(by), st_w * s, 44.0 * s);
+        self.ui.glass(0, Glass::new(sp, th.mat));
+        self.ui.text(1, th.font, 15.0, cx, by, &status, th.text, Align::Center);
+        let can_undo = {
+            let g = self.game.as_ref().unwrap();
+            !g.view.board.history.is_empty() && !over
+        };
+        if self.ui.icon_button(0, "g_undo", cx - st_w * 0.5 - 40.0, by, 46.0, Icon::Undo) && can_undo {
+            let g = self.game.as_mut().unwrap();
+            // undo back to the last human move
+            loop {
+                g.view.undo();
+                if g.view.board.history.is_empty() || !g.vs_ai || g.human[g.view.board.turn as usize] {
+                    break;
+                }
+            }
+            g.ai_timer = 0.0;
+            g.ai_pick = None;
+        }
+        if self.ui.icon_button(0, "g_shake", cx + st_w * 0.5 + 40.0, by, 46.0, Icon::Shake) {
+            let d = [(self.rng.f() - 0.5) * 2.0, -0.4 - self.rng.f() * 0.6];
+            self.motion.virtual_shake(d, 1.1);
+        }
+        // ---- interaction with the board
+        let human_turn = !over && !ai_turn && !modal;
+        let (mx, my) = (self.ui.mx, self.ui.my);
+        let mut hover = None;
+        if human_turn && self.game_a.x > 0.9 && (!self.touch || self.ui.down) && self.ui.block < 2 {
+            hover = self.game.as_ref().unwrap().view.nearest_edge(geo, mx, my);
+        }
+        {
+            let down = self.ui.down;
+            let pressed = self.ui.pressed;
+            let released = self.ui.released;
+            let g = self.game.as_mut().unwrap();
+            if pressed {
+                g.edge_down = hover;
+            }
+            if released {
+                if human_turn && hover.is_some() && g.edge_down == hover {
+                    let e = hover.unwrap();
+                    let who = g.view.board.turn as usize;
+                    let done = g.view.play(e);
+                    if !done.is_empty() {
+                        g.pulse[who].set(1.0);
+                        g.pulse[who].x = 1.0;
+                        g.pulse[who].set(0.0);
+                    }
+                }
+                g.edge_down = None;
+            }
+            let _ = down;
+        }
+        // AI
+        {
+            let g = self.game.as_mut().unwrap();
+            let t = g.view.board.turn as usize;
+            if g.vs_ai && !g.human[t] && !g.view.board.is_over() && self.over_a.target < 0.5 {
+                g.ai_timer += dt;
+                if g.ai_pick.is_none() && g.ai_timer > 0.65 {
+                    g.ai_pick = Some(game::choose(&g.view.board, g.level, &mut self.rng));
+                    g.ai_timer = 0.0;
+                } else if let Some(e) = g.ai_pick {
+                    if g.ai_timer > 0.32 {
+                        let done = g.view.play(e);
+                        if !done.is_empty() {
+                            g.pulse[t].x = 1.0;
+                            g.pulse[t].set(0.0);
+                        }
+                        g.ai_pick = None;
+                        g.ai_timer = 0.0;
+                    }
+                }
+            } else {
+                g.ai_pick = None;
+            }
+            if g.view.board.is_over() {
+                if g.over_timer < 0.0 {
+                    g.over_timer = 0.0;
+                }
+                g.over_timer += dt;
+                if g.over_timer > 1.1 && self.over_a.target < 0.5 {
+                    self.over_a.set(1.0);
+                    for _ in 0..28 {
+                        let (fw, fh) = (self.fb.0 as f32, self.fb.1 as f32);
+                        let rng = &mut self.rng;
+                        self.bubbles.push([rng.f() * fw, fh + 30.0, (rng.f() - 0.5) * 60.0, -(220.0 + rng.f() * 360.0) * 1.2, 6.0 + rng.f() * 16.0, 1.5 + rng.f() * 2.0]);
+                    }
+                }
+            }
+        }
+        // board update + draw
+        let (ghost, turn_col) = {
+            let g = self.game.as_ref().unwrap();
+            let gh = hover.or(g.ai_pick);
+            (gh, th.players[g.view.board.turn as usize])
+        };
+        let grav = self.grav;
+        let gview = self.game.as_mut().unwrap();
+        let (ox, oy) = (self.ui.ox * s, self.ui.oy * s);
+        gview.view.update(dt, geo, grav, ghost);
+        let geo2 = Geom { ox: geo.ox + ox, oy: geo.oy + oy, cell: geo.cell };
+        let down = self.ui.down;
+        let gv = &self.game.as_ref().unwrap().view;
+        gv.draw(&mut self.ui, geo2, 1, turn_col, down, ghost);
+    }
+
+    fn build_over(&mut self, wu: f32, hu: f32) {
+        let th = self.ui.th;
+        let a = self.over_a.x.clamp(0.0, 1.0);
+        let cx = wu * 0.5;
+        let cy = hu * 0.5;
+        self.panel(2, cx, cy, 330.0, 330.0, a);
+        let (names, scores, vs_ai, human) = {
+            let g = self.game.as_ref().unwrap();
+            (g.names.clone(), g.view.board.scores, g.vs_ai, g.human)
+        };
+        let (title, tc) = if scores[0] == scores[1] {
+            ("It's a draw".to_string(), th.text)
+        } else {
+            let w = if scores[0] > scores[1] { 0 } else { 1 };
+            let t = if vs_ai { if human[w] { "You win!".to_string() } else { "Computer wins".to_string() } } else { format!("{} wins!", names[w]) };
+            (t, th.players[w])
+        };
+        self.ui.text(3, th.bold(), 30.0, cx, cy - 104.0, &title, tc, Align::Center);
+        self.ui.text(3, th.bold(), 54.0, cx, cy - 44.0, &format!("{}  –  {}", scores[0], scores[1]), th.text, Align::Center);
+        self.ui.text(3, th.font, 14.0, cx, cy + 2.0, &format!("{}  ·  {}", names[0], names[1]), th.text2, Align::Center);
+        if self.ui.button(3, "o_again", cx, cy + 56.0, 250.0, 48.0, "Play Again", Kind::Primary) {
+            let vs = self.game.as_ref().unwrap().vs_ai;
+            self.start_game(vs);
+            self.over_a.set(0.0);
+        }
+        if self.ui.button(3, "o_menu", cx, cy + 114.0, 250.0, 44.0, "Main Menu", Kind::Normal) {
+            self.over_a.set(0.0);
+            self.scene = Scene::Menu;
+        }
+    }
+
+    fn build_setup(&mut self, wu: f32, hu: f32) {
+        let th = self.ui.th;
+        let a = self.setup_a.x.clamp(0.0, 1.0);
+        let cx = wu * 0.5;
+        let h = if self.setup.vs_ai { 392.0 } else { 262.0 };
+        let cy = hu * 0.5;
+        let top = cy - h * 0.5;
+        let w = 340.0f32.min(wu - 24.0);
+        self.panel(2, cx, cy, w, h, a);
+        let iw = w - 52.0;
+        self.ui.text(3, th.bold(), 26.0, cx, top + 38.0, if self.setup.vs_ai { "Play vs Computer" } else { "Pass & Play" }, th.text, Align::Center);
+        self.ui.text(3, th.semi(), 13.0, cx - iw * 0.5, top + 82.0, "BOARD SIZE", th.text2, Align::Left);
+        let mut sz = self.setup.size;
+        self.ui.segmented(3, "s_size", cx, top + 114.0, iw, 42.0, &["3×3", "4×4", "5×5", "6×6"], &mut sz);
+        self.setup.size = sz;
+        let mut y = top + 114.0;
+        if self.setup.vs_ai {
+            self.ui.text(3, th.semi(), 13.0, cx - iw * 0.5, y + 46.0, "DIFFICULTY", th.text2, Align::Left);
+            let mut lv = self.setup.level;
+            self.ui.segmented(3, "s_lvl", cx, y + 78.0, iw, 42.0, &["Easy", "Medium", "Hard"], &mut lv);
+            self.setup.level = lv;
+            y += 78.0 + 54.0;
+            self.ui.text(3, th.font, 16.0, cx - iw * 0.5, y, "I play first", th.text, Align::Left);
+            let mut f = self.setup.first;
+            self.ui.toggle(3, "s_first", cx + iw * 0.5 - 27.0, y, &mut f);
+            self.setup.first = f;
+            y += 20.0;
+        } else {
+            y -= 8.0;
+        }
+        let by = top + h - 44.0;
+        let _ = y;
+        if self.ui.button(3, "s_cancel", cx - iw * 0.25 - 4.0, by, iw * 0.5 - 8.0, 46.0, "Cancel", Kind::Normal) {
+            self.setup_a.set(0.0);
+        }
+        if self.ui.button(3, "s_start", cx + iw * 0.25 + 4.0, by, iw * 0.5 - 8.0, 46.0, "Start", Kind::Primary) {
+            self.setup_a.set(0.0);
+            let vs = self.setup.vs_ai;
+            self.start_game(vs);
+        }
+    }
+
+    fn build_settings(&mut self, wu: f32, hu: f32) {
+        let th = self.ui.th;
+        let a = self.settings_a.x.clamp(0.0, 1.0);
+        let cx = wu * 0.5;
+        let h = 520.0f32.min(hu - 24.0);
+        let cy = hu * 0.5;
+        let top = cy - h * 0.5;
+        let w = 360.0f32.min(wu - 24.0);
+        self.panel(2, cx, cy, w, h, a);
+        let iw = w - 52.0;
+        let left = cx - iw * 0.5;
+        self.ui.text(3, th.bold(), 26.0, cx, top + 38.0, "Settings", th.text, Align::Center);
+        self.ui.text(3, th.semi(), 13.0, left, top + 80.0, "THEME", th.text2, Align::Left);
+        let mut idx = Platform::ALL.iter().position(|p| *p == self.st.platform).unwrap_or(0);
+        if self.ui.segmented(3, "t_theme", cx, top + 112.0, iw, 42.0, &["Glass", "Fluent", "GTK", "Material"], &mut idx) {
+            self.st.platform = Platform::ALL[idx];
+        }
+        let native = if self.st.platform == self.st.native_platform { "  ·  default on this device" } else { "" };
+        self.ui.text(3, th.font, 12.5, left, top + 146.0, &format!("{}{}", self.st.platform.name(), native), th.text2, Align::Left);
+        self.ui.text(3, th.semi(), 13.0, left, top + 184.0, "APPEARANCE", th.text2, Align::Left);
+        let mut ap = self.st.appearance;
+        self.ui.segmented(3, "t_app", cx, top + 216.0, iw, 42.0, &["Light", "Dark", "System"], &mut ap);
+        self.st.appearance = ap;
+        self.ui.text(3, th.semi(), 13.0, left, top + 270.0, "GLASS STRENGTH", th.text2, Align::Left);
+        let mut v = self.st.strength;
+        self.ui.slider(3, "t_str", cx, top + 304.0, iw - 24.0, &mut v);
+        self.st.strength = v;
+        self.ui.text(3, th.font, 16.0, left, top + 356.0, "Tilt & shake", th.text, Align::Left);
+        self.ui.text(3, th.font, 12.0, left, top + 376.0, "Lines droop with gravity · shake to launch", th.text2, Align::Left);
+        let mut mo = self.st.motion;
+        self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, top + 364.0, &mut mo);
+        self.st.motion = mo;
+        if self.ui.button(3, "t_done", cx, top + h - 46.0, iw, 48.0, "Done", Kind::Primary) {
+            self.settings_a.set(0.0);
+        }
+    }
+
+    // ---------------------------------------------------------------- render
+    fn render(&mut self) {
+        let (w, h) = self.fb;
+        self.r.resize(&mut *self.ctx, w, h);
+        let th = self.ui.th;
+        let mut bd = th.bd;
+        bd.time = self.time;
+        bd.parallax = [self.par.x.x, self.par.y.x];
+        self.r.begin_scene(&mut *self.ctx, bd.base);
+        self.r.backdrop(&mut *self.ctx, &bd);
+        self.r.end_pass(&mut *self.ctx);
+        let s = self.ui.s;
+        for li in 0..LAYERS {
+            let glass = std::mem::take(&mut self.ui.layers[li].glass);
+            self.r.glass(&mut *self.ctx, &glass, s);
+            let prims = std::mem::take(&mut self.ui.layers[li].prims);
+            if prims.is_empty() {
+                continue;
+            }
+            self.r.overlay(&mut *self.ctx);
+            self.c.begin(w as f32, h as f32);
+            for p in prims {
+                match p {
+                    Prim::Text { font, px, x, y, s, col, al } => {
+                        self.c.text(&mut *self.ctx, font, px, x, y, &s, col, al);
+                    }
+                    Prim::RRect { cx, cy, w, h, r, col } => self.c.rrect(&mut *self.ctx, cx, cy, w, h, r, col),
+                    Prim::Stroke { cx, cy, w, h, r, t, col } => self.c.stroke(&mut *self.ctx, cx, cy, w, h, r, t, col),
+                    Prim::Line { a, b, t, col } => self.c.line(&mut *self.ctx, a, b, t, col),
+                    Prim::Circle { cx, cy, r, col } => self.c.circle(&mut *self.ctx, cx, cy, r, col),
+                    Prim::Shadow { cx, cy, w, h, r, soft, col } => self.c.shadow(&mut *self.ctx, cx, cy, w, h, r, soft, col),
+                }
+            }
+            self.c.flush(&mut *self.ctx);
+            self.r.end_pass(&mut *self.ctx);
+        }
+        self.r.present(&mut *self.ctx);
+    }
+
+    fn frame_body(&mut self, dt: f32) {
+        let (sw, sh) = window::screen_size();
+        self.fb = (sw.max(8.0) as u32, sh.max(8.0) as u32);
+        self.dpi = window::dpi_scale();
+        let (lw, lh) = (sw / self.dpi, sh / self.dpi);
+        let zoom = (lw / 430.0).min(lh / 740.0).clamp(0.78, 1.7);
+        let s = self.dpi * zoom;
+        let th = Theme::new(self.st.platform, self.dark(), 0.3 + self.st.strength * 1.4);
+        self.ui.th = th;
+        self.ui.begin(s, dt);
+        self.sim(dt);
+        self.build_ui(dt);
+        self.ui.end();
+    }
+}
+
+impl App {
+    pub fn grav_default() -> [f32; 2] {
+        [0.0, 0.1]
+    }
+}
+
+impl EventHandler for App {
+    fn update(&mut self) {}
+    fn draw(&mut self) {
+        let now = date::now();
+        let mut dt = ((now - self.last) as f32).clamp(0.0, 0.05);
+        self.last = now;
+        if self.shot.path.is_some() {
+            dt = 1.0 / 60.0;
+            if self.frame == 0 {
+                // settle all animations deterministically before the first rendered frame
+                for _ in 0..self.shot.frames.max(60) {
+                    self.frame_body(dt);
+                    self.ui.layers.iter_mut().for_each(|l| {
+                        l.glass.clear();
+                        l.prims.clear();
+                    });
+                }
+            }
+        }
+        self.frame_body(dt);
+        self.render();
+        self.frame += 1;
+        if let Some(p) = self.shot.path.clone() {
+            if self.frame == 3 {
+                let (w, h, px) = self.r.read_pixels(&mut *self.ctx);
+                #[cfg(not(target_arch = "wasm32"))]
+                lglass::save_png(&p, w, h, &px).expect("png");
+                #[cfg(target_arch = "wasm32")]
+                let _ = (&p, w, h, &px);
+                window::quit();
+            }
+        }
+    }
+    fn mouse_motion_event(&mut self, x: f32, y: f32) {
+        self.ui.mx = x;
+        self.ui.my = y;
+        self.touch = false;
+    }
+    fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
+        self.ui.mx = x;
+        self.ui.my = y;
+        match b {
+            MouseButton::Left => {
+                self.ui.down = true;
+                self.ui.pressed = true;
+            }
+            MouseButton::Right => self.rdrag = Some((x, y)),
+            _ => {}
+        }
+    }
+    fn mouse_button_up_event(&mut self, b: MouseButton, x: f32, y: f32) {
+        self.ui.mx = x;
+        self.ui.my = y;
+        match b {
+            MouseButton::Left => {
+                self.ui.down = false;
+                self.ui.released = true;
+            }
+            MouseButton::Right => self.rdrag = None,
+            _ => {}
+        }
+    }
+    fn touch_event(&mut self, phase: TouchPhase, _id: u64, x: f32, y: f32) {
+        self.touch = true;
+        match phase {
+            TouchPhase::Started => {
+                self.ui.mx = x;
+                self.ui.my = y;
+                self.ui.down = true;
+                self.ui.pressed = true;
+            }
+            TouchPhase::Moved => {
+                self.ui.mx = x;
+                self.ui.my = y;
+            }
+            _ => {
+                self.ui.mx = x;
+                self.ui.my = y;
+                self.ui.down = false;
+                self.ui.released = true;
+            }
+        }
+    }
+    fn key_down_event(&mut self, k: KeyCode, _: KeyMods, _: bool) {
+        match k {
+            KeyCode::Up | KeyCode::W => self.keys[0] = true,
+            KeyCode::Down | KeyCode::S => self.keys[1] = true,
+            KeyCode::Left | KeyCode::A => self.keys[2] = true,
+            KeyCode::Right | KeyCode::D => self.keys[3] = true,
+            KeyCode::Space => {
+                let d = [(self.rng.f() - 0.5) * 2.0, -0.4 - self.rng.f() * 0.6];
+                self.motion.virtual_shake(d, 1.2);
+            }
+            KeyCode::Escape => {
+                if self.setup_a.target > 0.5 || self.settings_a.target > 0.5 {
+                    self.setup_a.set(0.0);
+                    self.settings_a.set(0.0);
+                } else if self.scene == Scene::Game {
+                    self.scene = Scene::Menu;
+                }
+            }
+            _ => {}
+        }
+    }
+    fn key_up_event(&mut self, k: KeyCode, _: KeyMods) {
+        match k {
+            KeyCode::Up | KeyCode::W => self.keys[0] = false,
+            KeyCode::Down | KeyCode::S => self.keys[1] = false,
+            KeyCode::Left | KeyCode::A => self.keys[2] = false,
+            KeyCode::Right | KeyCode::D => self.keys[3] = false,
+            _ => {}
+        }
+    }
+}

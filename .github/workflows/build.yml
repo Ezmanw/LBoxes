@@ -1,0 +1,256 @@
+name: Build all platforms
+
+# LBoxes depends on Lglass by path (../Lglass). CI checks both repos out side by side.
+# The Lglass ref is the same branch name as this one if it exists there, else `main`
+# (override with the workflow_dispatch input).
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      lglass_ref:
+        description: "Lglass branch/tag to build against (default: same branch name, else main)"
+        required: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      lglass_ref: ${{ steps.r.outputs.ref }}
+    steps:
+      - id: r
+        env:
+          BR: ${{ inputs.lglass_ref || github.head_ref || github.ref_name }}
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/Ezmanw/Lglass "refs/heads/$BR" >/dev/null 2>&1 \
+             || git ls-remote --exit-code --tags https://github.com/Ezmanw/Lglass "refs/tags/$BR" >/dev/null 2>&1; then
+            echo "ref=$BR" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Rules + AI tests
+        working-directory: LBoxes
+        run: cargo test --release --lib
+
+  linux:
+    needs: [prepare, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x86_64 }
+          - { os: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Build
+        working-directory: LBoxes
+        run: cargo build --release --bin lboxes
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp LBoxes/target/release/lboxes dist/
+          cp LBoxes/README.md dist/
+          tar czf lboxes-linux-${{ matrix.arch }}.tar.gz -C dist .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: "lboxes-linux-${{ matrix.arch }}"
+          path: "lboxes-linux-${{ matrix.arch }}.tar.gz"
+
+  windows:
+    needs: [prepare, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Build
+        working-directory: LBoxes
+        run: cargo build --release --bin lboxes
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item LBoxes/target/release/lboxes.exe dist/
+          Copy-Item LBoxes/README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath lboxes-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: lboxes-windows-x86_64, path: lboxes-windows-x86_64.zip }
+
+  macos:
+    needs: [prepare, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Build (universal)
+        working-directory: LBoxes
+        run: |
+          cargo build --release --bin lboxes --target aarch64-apple-darwin
+          cargo build --release --bin lboxes --target x86_64-apple-darwin
+          mkdir -p "Dots & Boxes.app/Contents/MacOS"
+          lipo -create -output "Dots & Boxes.app/Contents/MacOS/lboxes" \
+            target/aarch64-apple-darwin/release/lboxes target/x86_64-apple-darwin/release/lboxes
+          cat > "Dots & Boxes.app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>lboxes</string>
+            <key>CFBundleIdentifier</key><string>app.lboxes.dotsandboxes</string>
+            <key>CFBundleName</key><string>Dots &amp; Boxes</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          codesign --force --deep -s - "Dots & Boxes.app"
+          ditto -c -k --keepParent "Dots & Boxes.app" ../lboxes-macos-universal.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: lboxes-macos-universal, path: lboxes-macos-universal.zip }
+
+  web:
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: wasm32-unknown-unknown }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Build wasm
+        working-directory: LBoxes
+        run: cargo build --release --bin lboxes --target wasm32-unknown-unknown
+      - name: Assemble site
+        run: |
+          mkdir -p site
+          cp LBoxes/web/index.html LBoxes/web/gl.js site/
+          cp LBoxes/target/wasm32-unknown-unknown/release/lboxes.wasm site/
+          touch site/.nojekyll
+      - uses: actions/upload-artifact@v4
+        with: { name: lboxes-web, path: site }
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with: { path: site }
+
+  pages:
+    if: github.ref == 'refs/heads/main'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
+
+  android:
+    needs: [prepare, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - name: Build APK (cargo-quad-apk, miniquad's Android toolchain image)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE":/root/src -w /root/src/LBoxes notfl3/cargo-apk \
+            cargo quad-apk build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lboxes-android
+          path: LBoxes/target/android-artifacts/release/apk/*.apk
+
+  ios:
+    needs: [prepare, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: LBoxes }
+      - uses: actions/checkout@v4
+        with: { repository: Ezmanw/Lglass, ref: "${{ needs.prepare.outputs.lglass_ref }}", path: Lglass }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios,aarch64-apple-ios-sim" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: LBoxes }
+      - name: Build + bundle (unsigned .app for device and simulator)
+        working-directory: LBoxes
+        run: |
+          for T in aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --release --bin lboxes --target $T
+            APP="out/$T/Dots & Boxes.app"
+            mkdir -p "$APP"
+            cp target/$T/release/lboxes "$APP/lboxes"
+            cat > "$APP/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>lboxes</string>
+            <key>CFBundleIdentifier</key><string>app.lboxes.dotsandboxes</string>
+            <key>CFBundleName</key><string>Dots &amp; Boxes</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>MinimumOSVersion</key><string>13.0</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+            <key>UIStatusBarHidden</key><true/>
+            <key>NSMotionUsageDescription</key><string>Tilt to make the lines droop and shake to launch the pieces.</string>
+          </dict></plist>
+          PLIST
+            (cd "out/$T" && zip -qr "../../../lboxes-$T-unsigned-app.zip" "Dots & Boxes.app")
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: lboxes-ios, path: "lboxes-*-unsigned-app.zip" }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos, web, android, ios]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - name: Zip web
+        run: ls -R artifacts | head -50
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+            artifacts/*.apk

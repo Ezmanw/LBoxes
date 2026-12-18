@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#06281a">
+<title>Dots &amp; Boxes — Lglass</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #031a11; overflow: hidden; overscroll-behavior: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="glcanvas" tabindex="1"></canvas>
+<script src="gl.js"></script>
+<script>
+// Device motion → game: gravity (line droop) + shakes (launch). iOS needs a permission tap.
+miniquad_add_plugin({
+  name: "lboxes_motion", version: "0.1.0",
+  register_plugin: function (importObject) {},
+  on_init: function () {
+    var ua = navigator.userAgent.toLowerCase();
+    var plat = /android/.test(ua) ? 4 : /iphone|ipad|ipod|macintosh|mac os/.test(ua) ? 1 : /windows/.test(ua) ? 2 : 3;
+    if (wasm_exports.lboxes_set_platform) wasm_exports.lboxes_set_platform(plat);
+    if (wasm_exports.lboxes_set_dark && window.matchMedia) wasm_exports.lboxes_set_dark(window.matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0);
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    var sign = ios ? -1 : 1; // iOS reports accelerationIncludingGravity with the opposite sign
+    function listen() {
+      window.addEventListener("devicemotion", function (e) {
+        var g = e.accelerationIncludingGravity, a = e.acceleration || { x: 0, y: 0, z: 0 };
+        if (!g || g.x == null || !wasm_exports.lboxes_motion) return;
+        wasm_exports.lboxes_motion(sign * g.x, sign * g.y, sign * g.z, sign * (a.x || 0), sign * (a.y || 0), sign * (a.z || 0));
+      });
+    }
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+      var c = document.getElementById("glcanvas");
+      c.addEventListener("pointerdown", function () {
+        DeviceMotionEvent.requestPermission().then(function (r) { if (r === "granted") listen(); }).catch(function () {});
+      }, { once: true });
+    } else if (typeof DeviceMotionEvent !== "undefined") {
+      listen();
+    }
+  }
+});
+load("lboxes.wasm");
+</script>
+</body>
+</html>
