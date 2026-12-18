@@ -21,7 +21,7 @@ looks like a native app of that platform instead.
 * **Glass controls:** the switch thumb pops out and can be dragged; the slider thumb becomes a magnifying lens over the real
   track, so the green fill is seen *through* the glass.
 * **Game:** 3×3 to 6×6 boards, vs computer (Easy / Medium / Hard; Hard solves the endgame exactly) or pass-and-play, undo,
-  a game-over sheet. Your choices are remembered between launches (app-data folder on desktop and phones, `localStorage` on the web).
+  a game-over sheet, a Resume button if you leave a game, and a How to play sheet. Your choices are remembered between launches (app-data folder on desktop and phones, `localStorage` on the web).
 
 ## Controls
 Mouse or touch to play. **Arrows / WASD** or **right-drag** tilt (desktops have no gyro); **Space** or the ⌁ button shakes;

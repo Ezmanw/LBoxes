@@ -557,15 +557,25 @@ impl App {
         let by = hcy + ph * 0.5 + 56.0;
         let bw = 280.0f32.min(wu - 56.0);
         let gap = 62.0;
-        if self.ui.button(0, "m_play", cx, by, bw, 52.0, "Play vs Computer", Kind::Primary) {
+        // a game in progress can be resumed instead of being thrown away
+        let resumable = self.game.as_ref().map(|g| !g.view.board.is_over() && !g.view.board.history.is_empty()).unwrap_or(false);
+        let mut row = 0.0;
+        if resumable {
+            if self.ui.button(0, "m_resume", cx, by, bw, 52.0, "Resume game", Kind::Primary) {
+                self.scene = Scene::Game;
+            }
+            row = 1.0;
+        }
+        let kind = if resumable { Kind::Normal } else { Kind::Primary };
+        if self.ui.button(0, "m_play", cx, by + gap * row, bw, 52.0, "Play vs Computer", kind) {
             self.setup.vs_ai = true;
             self.setup_a.set(1.0);
         }
-        if self.ui.button(0, "m_pass", cx, by + gap, bw, 52.0, "Pass & Play", Kind::Normal) {
+        if self.ui.button(0, "m_pass", cx, by + gap * (row + 1.0), bw, 52.0, "Pass & Play", Kind::Normal) {
             self.setup.vs_ai = false;
             self.setup_a.set(1.0);
         }
-        if self.ui.button(0, "m_set", cx, by + gap * 2.0, bw, 52.0, "Settings", Kind::Normal) {
+        if self.ui.button(0, "m_set", cx, by + gap * (row + 2.0), bw, 52.0, "Settings", Kind::Normal) {
             self.settings_a.set(1.0);
         }
         let (sat, _) = self.safe_insets();
@@ -699,7 +709,14 @@ impl App {
             let g = self.game.as_ref().unwrap();
             !g.view.board.history.is_empty() && !over
         };
-        if self.ui.icon_button(0, "g_undo", cx - st_w * 0.5 - 40.0, by, 46.0, Icon::Undo) && can_undo {
+        // nothing to undo: dim the button (and, below 0.6 opacity, it ignores input)
+        let a_before = self.ui.a;
+        if !can_undo {
+            self.ui.a = a_before * 0.4;
+        }
+        let undo_clicked = self.ui.icon_button(0, "g_undo", cx - st_w * 0.5 - 40.0, by, 46.0, Icon::Undo);
+        self.ui.a = a_before;
+        if undo_clicked && can_undo {
             let g = self.game.as_mut().unwrap();
             // undo back to the last human move
             loop {

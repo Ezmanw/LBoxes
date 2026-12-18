@@ -78,6 +78,13 @@ impl BoardView {
         }
     }
 
+    /// Entries in a fixed order, so overlapping strings always stack the same way (HashMap order is random per run).
+    fn sorted<'a>(&self, m: &'a HashMap<Edge, EdgeAnim>) -> Vec<(&'a Edge, &'a EdgeAnim)> {
+        let mut v: Vec<_> = m.iter().collect();
+        v.sort_by_key(|(e, _)| **e);
+        v
+    }
+
     pub fn endpoints(&self, e: Edge, g: Geom) -> ([f32; 2], [f32; 2]) {
         let p = |r: usize, c: usize| [g.ox + c as f32 * g.cell, g.oy + r as f32 * g.cell];
         match e {
@@ -224,7 +231,7 @@ impl BoardView {
             }
         }
         let thick = cell * 0.085 * th.line_w;
-        for (e, an) in self.edges.iter() {
+        for (e, an) in self.sorted(&self.edges) {
             let (p, q) = self.endpoints(*e, g);
             let w = thick * an.grow.x.clamp(0.0, 1.25);
             if w < 1.0 {
@@ -235,7 +242,7 @@ impl BoardView {
                 ui.prim(layer, Prim::Line { a: pts[i], b: pts[i + 1], t: w, col: fade(th.players[an.who as usize]) });
             }
         }
-        for (e, an) in self.ghosts.iter() {
+        for (e, an) in self.sorted(&self.ghosts) {
             let (p, q) = self.endpoints(*e, g);
             let k = an.grow.x.clamp(0.0, 1.0);
             let w = thick * (0.75 + 0.25 * k);
@@ -297,7 +304,7 @@ impl BoardView {
         }
         // placed edges
         let ta = 0.20 + 0.56 * th.tint_k;
-        for (e, an) in self.edges.iter() {
+        for (e, an) in self.sorted(&self.edges) {
             let (p, q) = self.endpoints(*e, g);
             let rad = cell * 0.066 * th.line_w * an.grow.x.clamp(0.0, 1.35);
             if rad < 0.8 {
@@ -312,7 +319,7 @@ impl BoardView {
             ui.glass(layer, Glass::new(Shape::tube(p, q, [an.sag.x.x, an.sag.y.x], rad), m).press(an.flash.x.clamp(0.0, 1.0)));
         }
         // ghost / hover preview
-        for (e, an) in self.ghosts.iter() {
+        for (e, an) in self.sorted(&self.ghosts) {
             let (p, q) = self.endpoints(*e, g);
             let k = an.grow.x.clamp(0.0, 1.2);
             let rad = cell * 0.056 * th.line_w * (0.7 + 0.3 * k) * if ghost == Some(*e) && mouse_down { 1.25 } else { 1.0 };

@@ -1,7 +1,7 @@
 //! Dots & Boxes rules + AI.
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 pub enum Edge {
     /// Horizontal edge on dot-row r (0..=rows), between dot columns c and c+1 (c in 0..cols).
     H(usize, usize),
