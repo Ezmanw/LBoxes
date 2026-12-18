@@ -8,6 +8,8 @@ use std::collections::HashMap;
 pub enum Prim {
     Text { font: usize, px: f32, x: f32, y: f32, s: String, col: Color, al: Align },
     RRect { cx: f32, cy: f32, w: f32, h: f32, r: f32, col: Color },
+    /// Filled polygon (triangle fan around `center`).
+    Poly { pts: Vec<[f32; 2]>, center: [f32; 2], col: Color },
     Stroke { cx: f32, cy: f32, w: f32, h: f32, r: f32, t: f32, col: Color },
     Line { a: [f32; 2], b: [f32; 2], t: f32, col: Color },
     Circle { cx: f32, cy: f32, r: f32, col: Color },

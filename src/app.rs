@@ -1023,6 +1023,7 @@ impl App {
                     Prim::Text { font, px, x, y, s, col, al } => {
                         self.c.text(&mut *self.ctx, font, px, x, y, &s, col, al);
                     }
+                    Prim::Poly { pts, center, col } => self.c.poly(&mut *self.ctx, &pts, center, col),
                     Prim::RRect { cx, cy, w, h, r, col } => self.c.rrect(&mut *self.ctx, cx, cy, w, h, r, col),
                     Prim::Stroke { cx, cy, w, h, r, t, col } => self.c.stroke(&mut *self.ctx, cx, cy, w, h, r, t, col),
                     Prim::Line { a, b, t, col } => self.c.line(&mut *self.ctx, a, b, t, col),

@@ -85,6 +85,31 @@ impl BoardView {
         v
     }
 
+    /// The outline of box (r, c) *as the strings currently lie*: four quadratic curves (top, right, bottom, left),
+    /// each with the sag its string has right now. Filling this makes the strings themselves the boundary.
+    fn box_outline(&self, r: usize, c: usize, g: Geom, scale: f32, off: [f32; 2]) -> (Vec<[f32; 2]>, [f32; 2]) {
+        let sag = |e: Edge| self.edges.get(&e).map(|a| (a.sag.x.x, a.sag.y.x)).unwrap_or((0.0, 0.0));
+        // each side runs in clockwise order; `fwd` = the edge's own a->b direction matches that order
+        let sides = [(Edge::H(r, c), true), (Edge::V(r, c + 1), true), (Edge::H(r + 1, c), false), (Edge::V(r, c), false)];
+        let centre = [g.ox + (c as f32 + 0.5) * g.cell + off[0], g.oy + (r as f32 + 0.5) * g.cell + off[1]];
+        let mut pts = Vec::with_capacity(36);
+        for (e, fwd) in sides {
+            let (a, b) = self.endpoints(e, g);
+            let (a, b) = if fwd { (a, b) } else { (b, a) };
+            let s = sag(e);
+            let m = [(a[0] + b[0]) * 0.5 + s.0, (a[1] + b[1]) * 0.5 + s.1];
+            let ctl = [2.0 * m[0] - 0.5 * (a[0] + b[0]), 2.0 * m[1] - 0.5 * (a[1] + b[1])];
+            for i in 0..8 {
+                let t = i as f32 / 8.0;
+                let u = 1.0 - t;
+                let p = [u * u * a[0] + 2.0 * u * t * ctl[0] + t * t * b[0], u * u * a[1] + 2.0 * u * t * ctl[1] + t * t * b[1]];
+                // grow from the middle while popping in, then sit exactly on the strings
+                pts.push([centre[0] + (p[0] + off[0] - centre[0]) * scale, centre[1] + (p[1] + off[1] - centre[1]) * scale]);
+            }
+        }
+        (pts, centre)
+    }
+
     pub fn endpoints(&self, e: Edge, g: Geom) -> ([f32; 2], [f32; 2]) {
         let p = |r: usize, c: usize| [g.ox + c as f32 * g.cell, g.oy + r as f32 * g.cell];
         match e {
@@ -224,8 +249,8 @@ impl BoardView {
                 if pop < 0.02 {
                     continue;
                 }
-                let size = cell * pop;
-                ui.prim(layer, Prim::RRect { cx, cy, w: size, h: size, r: 0.0, col: fade(th.pc[who as usize]) });
+                let (pts, centre) = self.box_outline(r, c, g, pop, [b.off.x.x, b.off.y.x]);
+                ui.prim(layer, Prim::Poly { pts, center: centre, col: fade(th.pc[who as usize]) });
                 let oc = th.on_pc[who as usize];
                 ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 0.46 * pop, x: cx, y: cy, s: self.labels[who as usize].clone(), col: fade(oc), al: Align::Center });
             }
@@ -291,13 +316,11 @@ impl BoardView {
                 if pop < 0.02 {
                     continue;
                 }
-                let size = cell * pop;
                 let col = th.players[who as usize];
-                let mut m = mat;
-                m.tint = [col[0], col[1], col[2], 0.14 + 0.46 * th.tint_k];
-                m.shadow[0] = 0.0;
-                m.refraction *= 0.6;
-                ui.glass(layer, Glass::new(Shape::rect(cx, cy, size, size, cell * 0.04), m).press((b.pop.v.abs() * 0.01).min(0.5)));
+                // a tinted fill bounded by the strings' own curves; drawn one layer down so the glass strings lie on top
+                let (pts, centre) = self.box_outline(r, c, g, pop, [b.off.x.x, b.off.y.x]);
+                let ta = 0.14 + 0.46 * th.tint_k;
+                ui.prim(layer - 1, Prim::Poly { pts, center: centre, col: [col[0], col[1], col[2], ta * a] });
                 let tc = if th.dark { [1.0, 1.0, 1.0, 0.96] } else { [col[0] * 0.45, col[1] * 0.45, col[2] * 0.45, 0.95] };
                 ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 0.46 * pop, x: cx, y: cy, s: self.labels[who as usize].clone(), col: [tc[0], tc[1], tc[2], tc[3] * a], al: Align::Center });
             }
