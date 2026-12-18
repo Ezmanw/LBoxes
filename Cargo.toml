@@ -25,11 +25,11 @@ strip = true
 
 [package.metadata.android]
 package_name = "app.lboxes.dotsandboxes"
-label = "Dots & Boxes"
+label = "Dots and Boxes"
 assets = "assets"
 build_targets = ["aarch64-linux-android"]
 min_sdk_version = 26
-target_sdk_version = 33
+target_sdk_version = 31
 version_code = 1
 version_name = "0.1.0"
 fullscreen = true
