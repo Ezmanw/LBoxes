@@ -324,10 +324,22 @@ impl App {
         self.scene = Scene::Game;
     }
 
+    /// Space (in layout units) the system reserves at the top and bottom: the notch / Dynamic Island and the
+    /// home indicator on iPhones. miniquad does not expose the real safe area, so these are conservative
+    /// fixed values; everywhere else (desktop, Android: the window already sits inside the system bars) it is zero.
+    fn safe_insets(&self) -> (f32, f32) {
+        if cfg!(target_os = "ios") {
+            (50.0 * self.dpi / self.ui.s, 30.0 * self.dpi / self.ui.s)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+
     fn geom(&self, wu: f32, hu: f32, rows: usize, cols: usize) -> (Geom, f32, f32, f32, f32) {
         let s = self.ui.s;
-        let top = 112.0;
-        let bottom = 96.0;
+        let (sat, sab) = self.safe_insets();
+        let top = 112.0 + sat;
+        let bottom = 96.0 + sab;
         let area_h = hu - top - bottom;
         let cell = ((wu - 24.0) / (cols as f32 + 1.0)).min(area_h / (rows as f32 + 1.0)).clamp(20.0, 112.0);
         let cy = top + area_h * 0.5;
@@ -549,7 +561,8 @@ impl App {
             self.settings_a.set(1.0);
         }
         let hint = if self.motion.has_sensor { "Tilt your device — lines droop. Shake to launch." } else { "Right-drag or arrows to tilt · Space to shake" };
-        self.ui.text(0, th.font, 13.0, cx, hu - 22.0, hint, th.text2, Align::Center);
+        let (_, sab) = self.safe_insets();
+        self.ui.text(0, th.font, 13.0, cx, hu - 22.0 - sab, hint, th.text2, Align::Center);
     }
 
     fn build_game(&mut self, wu: f32, hu: f32, dt: f32) {
@@ -565,13 +578,14 @@ impl App {
         // board slab
         self.ui.card(0, bcx, bcy, bw, bh);
         let apple = th.is_glass();
-        let top = if apple { 52.0 } else { match th.platform { Platform::Gnome => 23.0, Platform::Fluent => 34.0, _ => 32.0 } };
-        let row_y = if apple { 52.0 } else { 88.0 };
+        let (sat, sab) = self.safe_insets();
+        let top = sat + if apple { 52.0 } else { match th.platform { Platform::Gnome => 23.0, Platform::Fluent => 34.0, _ => 32.0 } };
+        let row_y = sat + if apple { 52.0 } else { 88.0 };
         if !apple {
             match th.platform {
                 Platform::Gnome => {
-                    self.ui.rrect(0, wu * 0.5, top, wu, 46.0, 0.0, th.header);
-                    self.ui.rrect(0, wu * 0.5, 46.5, wu, 1.0, 0.0, th.outline);
+                    self.ui.rrect(0, wu * 0.5, (46.0 + sat) * 0.5, wu, 46.0 + sat, 0.0, th.header);
+                    self.ui.rrect(0, wu * 0.5, 46.5 + sat, wu, 1.0, 0.0, th.outline);
                     self.ui.text(0, th.semi(), 15.5, wu * 0.5, top, "Dots & Boxes", th.text, Align::Center);
                 }
                 Platform::Fluent => self.ui.text(0, th.semi(), 19.0, 64.0, top, "Dots & Boxes", th.text, Align::Left),
@@ -658,7 +672,7 @@ impl App {
             self.ui.prim(1, Prim::Circle { cx: self.ui.gx(if i == 0 { x - cap_w * 0.25 + 18.0 } else { x + cap_w * 0.25 - 18.0 }), cy: self.ui.gy(row_y), r: 4.5 * s, col: [pc[0], pc[1], pc[2], self.ui.a] });
         }
         // bottom bar
-        let by = hu - 54.0;
+        let by = hu - 54.0 - sab;
         let st_w = (wu - 170.0).clamp(160.0, 320.0);
         let ai_turn = vs_ai && !human[turn];
         let status = if over { "Game over".to_string() } else if vs_ai { if ai_turn { "Computer is thinking…".into() } else { "Your turn — tap an edge".to_string() } } else { format!("{}'s turn", names[turn]) };
