@@ -20,6 +20,8 @@ looks like a native app of that platform instead.
 * **Shake to launch:** a shake or flick flings the pieces in that direction and they spring back.
 * **Glass controls:** the switch thumb pops out and can be dragged; the slider thumb becomes a magnifying lens over the real
   track, so the green fill is seen *through* the glass.
+* **Haptics:** a light tap for each line, a firmer one for each box and a heavy one for the end of a game or a shake
+  (Android, iOS and phone browsers; a switch in Settings, hidden where the device can't do it).
 * **Game:** 3×3 to 6×6 boards, vs computer (Easy / Medium / Hard; Hard solves the endgame exactly) or pass-and-play, undo,
   a game-over sheet, a Resume button if you leave a game, and a How to play sheet. Your choices are remembered between launches (app-data folder on desktop and phones, `localStorage` on the web).
 

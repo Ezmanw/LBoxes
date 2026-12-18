@@ -4,6 +4,7 @@
 pub mod app;
 pub mod board;
 pub mod game;
+pub mod haptics;
 pub mod sensors;
 mod store;
 pub mod theme;

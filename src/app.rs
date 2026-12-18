@@ -23,6 +23,7 @@ pub struct Settings {
     pub p1: Option<usize>,
     pub p2: Option<usize>,
     pub motion: bool,
+    pub haptics: bool,
     pub native_platform: Platform,
 }
 
@@ -30,7 +31,7 @@ impl Settings {
     fn encode(&self, setup: &Setup) -> String {
         let opt = |o: Option<usize>| o.map(|v| v as i32).unwrap_or(-1);
         format!(
-            "platform={}\nappearance={}\ntint={:.3}\naccent={}\np1={}\np2={}\nmotion={}\nsize={}\nlevel={}\nfirst={}\n",
+            "platform={}\nappearance={}\ntint={:.3}\naccent={}\np1={}\np2={}\nmotion={}\nhaptics={}\nsize={}\nlevel={}\nfirst={}\n",
             Platform::ALL.iter().position(|p| *p == self.platform).unwrap_or(0),
             self.appearance,
             self.strength,
@@ -38,6 +39,7 @@ impl Settings {
             opt(self.p1),
             opt(self.p2),
             self.motion as u8,
+            self.haptics as u8,
             setup.size,
             setup.level,
             setup.first as u8,
@@ -63,6 +65,9 @@ impl Settings {
         self.p2 = swatch("p2");
         if let Some(v) = num("motion") {
             self.motion = v != 0;
+        }
+        if let Some(v) = num("haptics") {
+            self.haptics = v != 0;
         }
         if let Some(v) = num("size").filter(|v| (0..4).contains(v)) {
             setup.size = v as usize;
@@ -153,10 +158,33 @@ pub struct App {
     grav: [f32; 2],
     saved: String,
     save_timer: f32,
+    /// CI only: set from the Android system property `debug.lboxes.selftest`; the app then plays a whole game by itself (see ci/android-smoke.sh)
+    selftest: Option<f32>,
+    selftest_moves: u32,
 }
 
 /// Colour choices offered for the accent and each player.
 pub const SWATCHES: [u32; 8] = [0x0A84FF, 0x30D158, 0x40C8E0, 0xBF5AF2, 0xFF375F, 0xFF9F0A, 0xFFD60A, 0x8E8E93];
+
+/// Android only: is the CI self-test requested through `adb shell setprop debug.lboxes.selftest 1`?
+fn selftest_requested() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, c_int};
+        extern "C" {
+            fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+        }
+        let mut buf = [0 as c_char; 92]; // PROP_VALUE_MAX
+        // SAFETY: bionic fills `buf` with a NUL-terminated string of at most PROP_VALUE_MAX bytes.
+        let n = unsafe { __system_property_get(c"debug.lboxes.selftest".as_ptr(), buf.as_mut_ptr()) };
+        n > 0 && buf[0] as u8 == b'1'
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        // desktops: `LBOXES_SELFTEST=1 lboxes` (handy for checking the self-test logic without an emulator)
+        std::env::var("LBOXES_SELFTEST").map(|v| v == "1").unwrap_or(false)
+    }
+}
 
 fn fonts() -> Vec<&'static [u8]> {
     vec![
@@ -175,7 +203,7 @@ impl App {
         let r = GlassRenderer::new(&mut *ctx);
         let c = Canvas::new(&mut *ctx, &fonts());
         let native = crate::sensors::web_platform().unwrap_or_else(Platform::detect);
-        let st = Settings { platform: shot.theme.unwrap_or(native), appearance: if shot.path.is_some() { if shot.light { 0 } else { 1 } } else { 2 }, strength: 0.5, accent: None, p1: None, p2: None, motion: true, native_platform: native };
+        let st = Settings { platform: shot.theme.unwrap_or(native), appearance: if shot.path.is_some() { if shot.light { 0 } else { 1 } } else { 2 }, strength: 0.5, accent: None, p1: None, p2: None, motion: true, haptics: true, native_platform: native };
         let mut st = st;
         if let Some(c) = shot.colors {
             st.accent = c[0];
@@ -226,6 +254,8 @@ impl App {
             grav: [0.0, 0.1],
             saved: String::new(),
             save_timer: 0.0,
+            selftest: if selftest_requested() { Some(0.0) } else { None },
+            selftest_moves: 0,
         };
         // remember the player's choices between launches (not in headless screenshot runs)
         if app.shot.path.is_none() || app.shot.use_saved {
@@ -236,6 +266,45 @@ impl App {
         }
         app.apply_shot_scene();
         app
+    }
+
+    /// CI self-test (Android emulator): start a pass-and-play game and place edges by itself, firing the same
+    /// haptic and animation paths a real game does, then log the outcome to logcat.
+    fn selftest_tick(&mut self, dt: f32) {
+        let Some(t) = self.selftest else { return };
+        let t = t + dt;
+        self.selftest = Some(t);
+        if self.game.is_none() && t > 1.5 {
+            self.start_game(false);
+            self.game_a.set(1.0);
+            self.menu_a.set(0.0);
+            lglass::miniquad::info!("LBOXES_SELFTEST started");
+        }
+        let step = (t / 0.3) as u32;
+        if let Some(g) = self.game.as_mut() {
+            if !g.view.board.is_over() && step > self.selftest_moves + 5 {
+                if let Some(e) = g.view.board.free_edges().first().cloned() {
+                    let done = g.view.play(e);
+                    self.selftest_moves += 1;
+                    let h = if done.is_empty() { crate::haptics::Haptic::Tick } else { crate::haptics::Haptic::Bump };
+                    self.haptic(h);
+                    if self.selftest_moves.is_multiple_of(8) {
+                        lglass::miniquad::info!("LBOXES_SELFTEST moves={}", self.selftest_moves);
+                    }
+                }
+            } else if g.view.board.is_over() && self.selftest_moves != u32::MAX {
+                lglass::miniquad::info!("LBOXES_SELFTEST done moves={} scores={:?}", self.selftest_moves, g.view.board.scores);
+                self.selftest_moves = u32::MAX;
+                self.haptic(crate::haptics::Haptic::Thud);
+            }
+        }
+    }
+
+    /// A haptic tap, if the player has them on and this device can do them.
+    fn haptic(&self, h: crate::haptics::Haptic) {
+        if self.st.haptics && crate::haptics::available() {
+            crate::haptics::play(h);
+        }
     }
 
     fn dark(&self) -> bool {
@@ -418,6 +487,7 @@ impl App {
         }
         let cellh = 52.0 * self.ui.s;
         if let Some(l) = launch {
+            self.haptic(crate::haptics::Haptic::Thud);
             self.hero.launch(l.dir, l.strength, &mut self.rng, cellh);
             if let Some(g) = self.game.as_mut() {
                 let cell = 56.0 * self.ui.s;
@@ -739,6 +809,7 @@ impl App {
         if human_turn && self.game_a.x > 0.9 && (!self.touch || self.ui.down || self.ui.released) && self.ui.block < 2 {
             hover = self.game.as_ref().unwrap().view.nearest_edge(geo, mx, my, self.touch);
         }
+        let mut fx: Vec<crate::haptics::Haptic> = Vec::new();
         {
             let down = self.ui.down;
             let pressed = self.ui.pressed;
@@ -751,6 +822,7 @@ impl App {
                 if let (true, Some(e)) = (human_turn && g.edge_down == hover, hover) {
                     let who = g.view.board.turn as usize;
                     let done = g.view.play(e);
+                    fx.push(if done.is_empty() { crate::haptics::Haptic::Tick } else { crate::haptics::Haptic::Bump });
                     if !done.is_empty() {
                         g.pulse[who].set(1.0);
                         g.pulse[who].x = 1.0;
@@ -773,6 +845,7 @@ impl App {
                 } else if let Some(e) = g.ai_pick {
                     if g.ai_timer > 0.32 {
                         let done = g.view.play(e);
+                        fx.push(if done.is_empty() { crate::haptics::Haptic::Tick } else { crate::haptics::Haptic::Bump });
                         if !done.is_empty() {
                             g.pulse[t].x = 1.0;
                             g.pulse[t].set(0.0);
@@ -793,8 +866,12 @@ impl App {
                 // and must not pop the sheet back open
                 if g.over_timer > 1.1 && self.over_a.target < 0.5 && self.scene == Scene::Game {
                     self.over_a.set(1.0);
+                    fx.push(crate::haptics::Haptic::Thud);
                 }
             }
+        }
+        for h in fx {
+            self.haptic(h);
         }
         // board update + draw
         let (ghost, turn_col) = {
@@ -923,7 +1000,8 @@ impl App {
         let a = self.settings_a.x.clamp(0.0, 1.0);
         let cx = wu * 0.5;
         let glass = th.is_glass();
-        let h = (if glass { 524.0f32 } else { 482.0f32 }).min(hu - 16.0);
+        let hap = crate::haptics::available();
+        let h = (if glass { 524.0f32 } else { 482.0f32 } + if hap { 54.0 } else { 0.0 }).min(hu - 16.0);
         let cy = hu * 0.5;
         let top = cy - h * 0.5;
         let w = 360.0f32.min(wu - 16.0);
@@ -980,6 +1058,14 @@ impl App {
         let mut mo = self.st.motion;
         self.ui.toggle(3, "t_motion", cx + iw * 0.5 - 27.0, y + 22.0, &mut mo);
         self.st.motion = mo;
+        if hap {
+            y += 54.0;
+            self.ui.text(3, th.font, 15.0, left, y + 14.0, "Haptics", th.text, Align::Left);
+            self.ui.text(3, th.font, 11.5, left, y + 33.0, "A tap for each line and box", th.text2, Align::Left);
+            let mut hp = self.st.haptics;
+            self.ui.toggle(3, "t_haptics", cx + iw * 0.5 - 27.0, y + 22.0, &mut hp);
+            self.st.haptics = hp;
+        }
         if self.ui.button(3, "t_done", cx, top + h - 38.0, iw, 46.0, "Done", Kind::Primary) {
             self.settings_a.set(0.0);
         }
@@ -1050,6 +1136,7 @@ impl App {
         self.ui.th = th;
         self.ui.begin(s, dt);
         self.sim(dt);
+        self.selftest_tick(dt);
         if self.shot.scene == "icon" {
             self.build_icon();
         } else {
@@ -1251,7 +1338,7 @@ mod tests {
 
     fn defaults() -> (Settings, Setup) {
         (
-            Settings { platform: Platform::Apple, appearance: 2, strength: 0.5, accent: None, p1: None, p2: None, motion: true, native_platform: Platform::Apple },
+            Settings { platform: Platform::Apple, appearance: 2, strength: 0.5, accent: None, p1: None, p2: None, motion: true, haptics: true, native_platform: Platform::Apple },
             Setup { size: 1, level: 1, first: true, vs_ai: true },
         )
     }
