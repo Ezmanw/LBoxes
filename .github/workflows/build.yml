@@ -194,8 +194,14 @@ jobs:
         run: sed -i 's/^version = 4$/version = 3/' LBoxes/Cargo.lock
       - name: Build APK (cargo-quad-apk, miniquad's Android toolchain image)
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE":/root/src -w /root/src/LBoxes notfl3/cargo-apk \
-            cargo quad-apk build --release
+          # The image's bundled rustc is too old for current crates (e.g. fontdue needs 1.87+),
+          # so install a current stable toolchain inside the container before packaging.
+          docker run --rm -v "$GITHUB_WORKSPACE":/root/src -w /root/src/LBoxes notfl3/cargo-apk bash -lc '
+            rustup toolchain install stable --profile minimal --target aarch64-linux-android &&
+            rustup default stable &&
+            rustc --version &&
+            cargo quad-apk build --release'
+
       - uses: actions/upload-artifact@v4
         with:
           name: lboxes-android
