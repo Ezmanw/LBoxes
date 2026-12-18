@@ -5,6 +5,7 @@ pub mod app;
 pub mod board;
 pub mod game;
 pub mod sensors;
+mod store;
 pub mod theme;
 pub mod ui;
 
@@ -24,6 +25,7 @@ fn parse_args() -> app::ShotCfg {
     cfg.light = a.iter().any(|s| s == "--light");
     cfg.tap = a.iter().any(|s| s == "--tap");
     cfg.click = get("--click");
+    cfg.use_saved = a.iter().any(|s| s == "--use-saved");
     if let Some(h) = get("--hold") {
         let mut it = h.split(',');
         if let (Some(n), Some(dx)) = (it.next(), it.next().and_then(|x| x.parse::<f32>().ok())) {

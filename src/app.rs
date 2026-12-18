@@ -26,6 +26,56 @@ pub struct Settings {
     pub native_platform: Platform,
 }
 
+impl Settings {
+    fn encode(&self, setup: &Setup) -> String {
+        let opt = |o: Option<usize>| o.map(|v| v as i32).unwrap_or(-1);
+        format!(
+            "platform={}\nappearance={}\ntint={:.3}\naccent={}\np1={}\np2={}\nmotion={}\nsize={}\nlevel={}\nfirst={}\n",
+            Platform::ALL.iter().position(|p| *p == self.platform).unwrap_or(0),
+            self.appearance,
+            self.strength,
+            opt(self.accent),
+            opt(self.p1),
+            opt(self.p2),
+            self.motion as u8,
+            setup.size,
+            setup.level,
+            setup.first as u8,
+        )
+    }
+
+    /// Apply saved values (anything missing or out of range is ignored).
+    fn apply(&mut self, setup: &mut Setup, text: &str) {
+        let m = crate::store::parse(text);
+        let num = |k: &str| m.get(k).and_then(|v| v.parse::<i32>().ok());
+        let swatch = |k: &str| num(k).filter(|v| *v >= 0 && (*v as usize) < SWATCHES.len()).map(|v| v as usize);
+        if let Some(v) = num("platform").filter(|v| (0..Platform::ALL.len() as i32).contains(v)) {
+            self.platform = Platform::ALL[v as usize];
+        }
+        if let Some(v) = num("appearance").filter(|v| (0..3).contains(v)) {
+            self.appearance = v as usize;
+        }
+        if let Some(v) = m.get("tint").and_then(|v| v.parse::<f32>().ok()) {
+            self.strength = v.clamp(0.0, 1.0);
+        }
+        self.accent = swatch("accent");
+        self.p1 = swatch("p1");
+        self.p2 = swatch("p2");
+        if let Some(v) = num("motion") {
+            self.motion = v != 0;
+        }
+        if let Some(v) = num("size").filter(|v| (0..4).contains(v)) {
+            setup.size = v as usize;
+        }
+        if let Some(v) = num("level").filter(|v| (0..3).contains(v)) {
+            setup.level = v as usize;
+        }
+        if let Some(v) = num("first") {
+            setup.first = v != 0;
+        }
+    }
+}
+
 pub struct Setup {
     pub size: usize,
     pub level: usize,
@@ -64,6 +114,8 @@ pub struct ShotCfg {
     pub hold: Option<(String, f32)>,
     /// headless: click a widget (press on frame 1, release on frame 2), then let the UI settle
     pub click: Option<String>,
+    /// headless: load the saved settings file like a normal launch does
+    pub use_saved: bool,
 }
 
 pub struct App {
@@ -98,6 +150,8 @@ pub struct App {
     fb: (u32, u32),
     dpi: f32,
     grav: [f32; 2],
+    saved: String,
+    save_timer: f32,
 }
 
 /// Colour choices offered for the accent and each player.
@@ -168,7 +222,16 @@ impl App {
             fb: (0, 0),
             dpi: 1.0,
             grav: [0.0, 0.1],
+            saved: String::new(),
+            save_timer: 0.0,
         };
+        // remember the player's choices between launches (not in headless screenshot runs)
+        if app.shot.path.is_none() || app.shot.use_saved {
+            if let Some(text) = crate::store::load() {
+                app.st.apply(&mut app.setup, &text);
+            }
+            app.saved = app.st.encode(&app.setup);
+        }
         app.apply_shot_scene();
         app
     }
@@ -919,6 +982,25 @@ impl App {
             self.build_ui(dt);
         }
         self.ui.end();
+        self.persist(dt);
+    }
+
+    /// Write settings shortly after they change (debounced so dragging a slider is not a write storm).
+    fn persist(&mut self, dt: f32) {
+        if self.shot.path.is_some() && !self.shot.use_saved {
+            return;
+        }
+        let now = self.st.encode(&self.setup);
+        if now != self.saved {
+            self.save_timer += dt;
+            if self.save_timer > 0.6 {
+                crate::store::save(&now);
+                self.saved = now;
+                self.save_timer = 0.0;
+            }
+        } else {
+            self.save_timer = 0.0;
+        }
     }
 }
 
@@ -1085,5 +1167,50 @@ impl EventHandler for App {
             KeyCode::Right | KeyCode::D => self.keys[3] = false,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> (Settings, Setup) {
+        (
+            Settings { platform: Platform::Apple, appearance: 2, strength: 0.5, accent: None, p1: None, p2: None, motion: true, native_platform: Platform::Apple },
+            Setup { size: 1, level: 1, first: true, vs_ai: true },
+        )
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let (mut st, mut setup) = defaults();
+        st.platform = Platform::Material3;
+        st.appearance = 0;
+        st.strength = 0.25;
+        st.accent = Some(1);
+        st.p2 = Some(4);
+        st.motion = false;
+        setup.size = 3;
+        setup.level = 2;
+        setup.first = false;
+        let text = st.encode(&setup);
+
+        let (mut st2, mut setup2) = defaults();
+        st2.apply(&mut setup2, &text);
+        assert_eq!(st2.platform, Platform::Material3);
+        assert_eq!((st2.appearance, st2.accent, st2.p1, st2.p2, st2.motion), (0, Some(1), None, Some(4), false));
+        assert!((st2.strength - 0.25).abs() < 1e-3);
+        assert_eq!((setup2.size, setup2.level, setup2.first), (3, 2, false));
+    }
+
+    #[test]
+    fn corrupt_or_out_of_range_values_are_ignored() {
+        let (mut st, mut setup) = defaults();
+        st.apply(&mut setup, "platform=99\nappearance=-4\ntint=banana\naccent=77\nsize=12\nlevel=x\n\u{0}\u{0}garbage");
+        assert_eq!(st.platform, Platform::Apple);
+        assert_eq!(st.appearance, 2);
+        assert!((st.strength - 0.5).abs() < 1e-6);
+        assert_eq!(st.accent, None);
+        assert_eq!((setup.size, setup.level), (1, 1));
     }
 }
