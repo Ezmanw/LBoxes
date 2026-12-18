@@ -218,6 +218,10 @@ impl BoardView {
                     continue;
                 }
                 let pc = th.players[who as usize];
+                // fill the interior between the strings, never overshooting while it pops in
+                let inner = cell * 0.80 * pop.min(1.0);
+                let ch = self.labels[who as usize].chars().next().unwrap_or('?');
+                ui.prim(layer, Prim::GlyphFit { font: th.bold(), ch, cx, cy, w: inner, h: inner, col: fade([pc[0], pc[1], pc[2], 0.92 * pop.min(1.0)]) });
                 ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 1.02 * pop.min(1.15), x: cx, y: cy, s: self.labels[who as usize].clone(), col: fade([pc[0], pc[1], pc[2], 0.92]), al: Align::Center });
             }
         }
@@ -285,7 +289,9 @@ impl BoardView {
                 let col = th.players[who as usize];
                 // a touch lighter than the string tint so the letter reads as glass-lit colour
                 let lc = [col[0] * 0.8 + 0.2, col[1] * 0.8 + 0.2, col[2] * 0.8 + 0.2, 0.92 * a];
-                ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 1.02 * pop.min(1.15), x: cx, y: cy, s: self.labels[who as usize].clone(), col: lc, al: Align::Center });
+                let inner = cell * 0.80 * pop.min(1.0);
+                let ch = self.labels[who as usize].chars().next().unwrap_or('?');
+                ui.prim(layer, Prim::GlyphFit { font: th.bold(), ch, cx, cy, w: inner, h: inner, col: [lc[0], lc[1], lc[2], lc[3] * pop.min(1.0)] });
             }
         }
         // placed edges
