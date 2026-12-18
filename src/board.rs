@@ -207,22 +207,20 @@ impl BoardView {
             let (p, q) = self.endpoints(e, g);
             ui.prim(layer, Prim::Line { a: p, b: q, t: (cell * 0.03).max(1.5), col: fade(th.groove) });
         }
-        // the letter itself fills the box; the strings are its boundary (no separate tile)
+        // owned boxes: the whole cell is filled right up to the strings (they are its boundary)
         for r in 0..self.board.rows {
             for c in 0..self.board.cols {
                 let Some(who) = self.board.box_owner(r, c) else { continue };
                 let b = &self.boxes[r * self.board.cols + c];
-                let pop = b.pop.x.max(0.0);
+                let pop = b.pop.x.max(0.0).min(1.0);
                 let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
                 if pop < 0.02 {
                     continue;
                 }
-                let pc = th.players[who as usize];
-                // fill the interior between the strings, never overshooting while it pops in
-                let inner = cell * 0.80 * pop.min(1.0);
-                let ch = self.labels[who as usize].chars().next().unwrap_or('?');
-                ui.prim(layer, Prim::GlyphFit { font: th.bold(), ch, cx, cy, w: inner, h: inner, col: fade([pc[0], pc[1], pc[2], 0.92 * pop.min(1.0)]) });
-                ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 1.02 * pop.min(1.15), x: cx, y: cy, s: self.labels[who as usize].clone(), col: fade([pc[0], pc[1], pc[2], 0.92]), al: Align::Center });
+                let size = cell * pop;
+                ui.prim(layer, Prim::RRect { cx, cy, w: size, h: size, r: 0.0, col: fade(th.pc[who as usize]) });
+                let oc = th.on_pc[who as usize];
+                ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 0.46 * pop, x: cx, y: cy, s: self.labels[who as usize].clone(), col: fade(oc), al: Align::Center });
             }
         }
         let thick = cell * 0.085 * th.line_w;
@@ -276,22 +274,25 @@ impl BoardView {
             return;
         }
         let mat = th.mat;
-        // letters: the glyph fills the box between the strings (no separate tile)
+        // owned boxes: a tinted glass cell filling the whole box; the strings drawn after it are its boundary
         for r in 0..self.board.rows {
             for c in 0..self.board.cols {
                 let Some(who) = self.board.box_owner(r, c) else { continue };
                 let b = &self.boxes[r * self.board.cols + c];
-                let pop = b.pop.x.max(0.0);
+                let pop = b.pop.x.max(0.0).min(1.0);
                 let (cx, cy) = (g.ox + (c as f32 + 0.5) * cell + b.off.x.x, g.oy + (r as f32 + 0.5) * cell + b.off.y.x);
                 if pop < 0.02 {
                     continue;
                 }
+                let size = cell * pop;
                 let col = th.players[who as usize];
-                // a touch lighter than the string tint so the letter reads as glass-lit colour
-                let lc = [col[0] * 0.8 + 0.2, col[1] * 0.8 + 0.2, col[2] * 0.8 + 0.2, 0.92 * a];
-                let inner = cell * 0.80 * pop.min(1.0);
-                let ch = self.labels[who as usize].chars().next().unwrap_or('?');
-                ui.prim(layer, Prim::GlyphFit { font: th.bold(), ch, cx, cy, w: inner, h: inner, col: [lc[0], lc[1], lc[2], lc[3] * pop.min(1.0)] });
+                let mut m = mat;
+                m.tint = [col[0], col[1], col[2], 0.14 + 0.46 * th.tint_k];
+                m.shadow[0] = 0.0;
+                m.refraction *= 0.6;
+                ui.glass(layer, Glass::new(Shape::rect(cx, cy, size, size, cell * 0.04), m).press((b.pop.v.abs() * 0.01).min(0.5)));
+                let tc = if th.dark { [1.0, 1.0, 1.0, 0.96] } else { [col[0] * 0.45, col[1] * 0.45, col[2] * 0.45, 0.95] };
+                ui.prim(layer, Prim::Text { font: th.bold(), px: cell * 0.46 * pop, x: cx, y: cy, s: self.labels[who as usize].clone(), col: [tc[0], tc[1], tc[2], tc[3] * a], al: Align::Center });
             }
         }
         // placed edges

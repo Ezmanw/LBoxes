@@ -7,8 +7,6 @@ use std::collections::HashMap;
 
 pub enum Prim {
     Text { font: usize, px: f32, x: f32, y: f32, s: String, col: Color, al: Align },
-    /// One letter stretched to fill a w x h box (used for owned boxes).
-    GlyphFit { font: usize, ch: char, cx: f32, cy: f32, w: f32, h: f32, col: Color },
     RRect { cx: f32, cy: f32, w: f32, h: f32, r: f32, col: Color },
     Stroke { cx: f32, cy: f32, w: f32, h: f32, r: f32, t: f32, col: Color },
     Line { a: [f32; 2], b: [f32; 2], t: f32, col: Color },
