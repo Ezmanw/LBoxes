@@ -202,6 +202,20 @@ jobs:
             rustc --version &&
             cargo quad-apk build --release'
 
+      - name: Verify the ARM build inside the APK
+        run: |
+          APK=$(ls LBoxes/target/android-artifacts/release/apk/*.apk | head -1)
+          rm -rf chk && mkdir chk && unzip -q "$APK" 'lib/*' -d chk
+          ls -l chk/lib/*/
+          file chk/lib/arm64-v8a/liblboxes.so | tee /dev/stderr | grep -q "ARM aarch64"
+          # the Java launcher needs these exported from the .so
+          readelf --dyn-syms -W chk/lib/arm64-v8a/liblboxes.so | grep -q " quad_main"
+          readelf --dyn-syms -W chk/lib/arm64-v8a/liblboxes.so | grep -q "Java_quad_1native_QuadNative_activityOnCreate"
+          # 16 KB-page phones (Android 15+) need LOAD segments aligned to >= 0x4000
+          for a in $(readelf -lW chk/lib/arm64-v8a/liblboxes.so | awk '/LOAD/{print $NF}' | sort -u); do
+            [ $((a)) -ge 16384 ] || { echo "LOAD alignment $a < 16 KB"; exit 1; }
+          done
+          echo "arm64 library OK"
       - uses: actions/upload-artifact@v4
         with:
           name: lboxes-android

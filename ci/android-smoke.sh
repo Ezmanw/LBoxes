@@ -37,5 +37,9 @@ run_case() {
 }
 
 run_case native_x86_64
-run_case arm64 --abi arm64-v8a
+if adb shell getprop ro.product.cpu.abilist | grep -q arm64; then
+  run_case arm64 --abi arm64-v8a
+else
+  echo "SKIPPED[arm64]: this emulator image has no ARM translation (abilist: $(adb shell getprop ro.product.cpu.abilist | tr -d '\r'))" | tee -a smoke/summary.txt
+fi
 exit 0
