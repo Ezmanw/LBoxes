@@ -25,6 +25,8 @@ pub struct Widget {
     pub v: Spring,
     pub rect: SpringRect,
     pub aux: Spring,
+    pub drag: bool,
+    pub x0: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,7 +73,7 @@ pub fn mixc(a: Color, b: Color, t: f32) -> Color {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
 }
 
-fn hid(s: &str) -> u64 {
+pub fn hid(s: &str) -> u64 {
     let mut h = 1469598103934665603u64;
     for b in s.bytes() {
         h ^= b as u64;
@@ -127,7 +129,7 @@ impl Ui {
             let mut it = Interactive::new();
             it.press = Spring::new(0.0, cfg);
             it.pos = Spring2::new(cx, cy, SpringCfg::new(0.22, 0.7));
-            Widget { it, v: Spring::new(0.0, SpringCfg::LIQUID), rect: SpringRect::new([cx, cy, 10.0, 10.0], SpringCfg::new(0.3, 0.62)), aux: Spring::new(0.0, SpringCfg::SMOOTH) }
+            Widget { it, v: Spring::new(0.0, SpringCfg::LIQUID), rect: SpringRect::new([cx, cy, 10.0, 10.0], SpringCfg::new(0.3, 0.62)), aux: Spring::new(0.0, SpringCfg::SMOOTH), drag: false, x0: 0.0 }
         })
     }
     pub fn px(&self, v: f32) -> f32 {
@@ -327,21 +329,45 @@ impl Ui {
         let id = hid(name);
         let (px, py) = (self.gx(cx), self.gy(cy));
         let (tw, th_) = (54.0 * self.s, 32.0 * self.s);
+        let glass = self.th.is_glass();
         let inside = self.inside(px, py, tw, th_);
         let (hover, held, clicked) = self.logic(id, layer, inside);
-        if clicked {
-            *on = !*on;
-        }
         let (mx, my, dt, accent) = (self.mx, self.my, self.dt, self.th.accent);
         let s = self.s;
+        let pressed_now = self.pressed && hover;
+        // geometry the thumb travels through (same numbers the glass thumb uses below)
+        let inset = 2.5 * s;
+        let rest_w = (th_ - 2.0 * inset) * 1.38;
+        let travel = tw * 0.5 - rest_w * 0.5 - inset;
+        let flat_cfg = !glass;
         let wdg = self.widget(id, px, py);
-        wdg.v.cfg = SpringCfg::new(0.32, 0.55);
-        wdg.v.set(if *on { 1.0 } else { 0.0 });
+        wdg.v.cfg = if flat_cfg { SpringCfg::new(0.16, 1.0) } else { SpringCfg::new(0.32, 0.6) };
+        if pressed_now {
+            wdg.drag = false;
+            wdg.x0 = mx;
+        }
+        if held && (mx - wdg.x0).abs() > 4.0 * s {
+            wdg.drag = true;
+        }
+        if wdg.drag && held {
+            // dragging the thumb: it follows the pointer and the state flips at the midpoint
+            let k = ((mx - (px - travel)) / (2.0 * travel)).clamp(0.0, 1.0);
+            *on = k > 0.5;
+            wdg.v.set(k);
+        } else {
+            if clicked && !wdg.drag {
+                *on = !*on;
+            }
+            wdg.v.set(if *on { 1.0 } else { 0.0 });
+        }
+        if !held {
+            wdg.drag = false;
+        }
         wdg.v.step(dt);
         wdg.it.update(dt, (px, py), (mx, my), hover, held);
         let (k, press) = (wdg.v.x, wdg.it.press.x);
         let hov = wdg.it.hover.x;
-        if !self.th.is_glass() {
+        if !glass {
             self.flat_toggle(layer, px, py, k, hov, press);
             return;
         }
@@ -352,17 +378,15 @@ impl Ui {
         let on = [accent[0], accent[1], accent[2], 0.92];
         let tc = self.fade(mixc(off, on, a));
         self.prim(tl, Prim::RRect { cx: px, cy: py, w: tw, h: th_, r: th_ * 0.5, col: tc });
-        let inset = 2.5 * self.s;
         let rest_h = th_ - 2.0 * inset;
-        let rest_w = rest_h * 1.38;
-        let travel = tw * 0.5 - rest_w * 0.5 - inset;
         let vel = wdg_vel(&self.w, id);
-        let thumb_w = rest_w * (1.0 + 0.40 * press) * (1.0 + (vel * 0.0002).min(0.2));
-        let thumb_h = rest_h * (1.0 + 0.22 * press);
+        // while held (or dragged) the thumb pops out of the track: wider, taller, clear
+        let thumb_w = rest_w * (1.0 + 0.62 * press) * (1.0 + (vel * 0.0002).min(0.2));
+        let thumb_h = rest_h * (1.0 + 0.62 * press);
         let tx = px + (k - 0.5) * 2.0 * travel;
         let mut mm = self.th.mat;
         // rests as a near-white lens, clears up while pressed (as on iOS 26)
-        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.70 * press];
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.42 * press];
         mm.specular *= 0.7;
         mm.blur = 0.0;
         mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
@@ -389,7 +413,7 @@ impl Ui {
         }
         let (mx, my, dt, accent) = (self.mx, self.my, self.dt, self.th.accent);
         let wdg = self.widget(id, px, py);
-        wdg.v.cfg = SpringCfg::new(0.14, 0.8);
+        wdg.v.cfg = SpringCfg::new(0.12, 1.0);
         wdg.v.set(*val);
         wdg.v.step(dt);
         wdg.it.update(dt, (px, py), (mx, my), hover, held);
@@ -409,12 +433,27 @@ impl Ui {
             self.prim(tl, Prim::RRect { cx: px - pw * 0.5 + fw * 0.5, cy: py, w: fw, h: th_, r: th_ * 0.5, col: self.fade([accent[0], accent[1], accent[2], 0.92]) });
         }
         let mut mm = self.th.mat;
-        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.70 * press];
+        mm.tint = [1.0, 1.0, 1.0, 0.82 - 0.42 * press];
         mm.specular *= 0.7;
         mm.blur = 0.0;
         mm.shadow = [if self.th.dark { 0.18 } else { 0.14 }, 2.0, 5.0];
-        let (tw2, th2) = (30.0 * self.s * (1.0 + 0.45 * press), 22.0 * self.s * (1.0 + 0.3 * press));
+        // the thumb pops out while held; inside it the value shows as a fill (empty at 0%, full at 100%)
+        let (tw2, th2) = (30.0 * self.s * (1.0 + 1.25 * press), 22.0 * self.s * (1.0 + 0.95 * press));
         self.glass(gl, Glass::new(Shape::pill(tx, py, tw2, th2), mm).press(press * 0.7));
+        let pk = (press * 1.4 - 0.2).clamp(0.0, 1.0);
+        if pk > 0.02 {
+            let inset = 3.0 * self.s;
+            let (iw, ih) = (tw2 - 2.0 * inset, th2 - 2.0 * inset);
+            let kk = k.clamp(0.0, 1.0);
+            let fw = iw * kk;
+            if fw > 1.0 {
+                self.prim(gl, Prim::RRect { cx: tx - tw2 * 0.5 + inset + fw * 0.5, cy: py, w: fw, h: ih, r: (ih * 0.5).min(fw * 0.5), col: self.fade([accent[0], accent[1], accent[2], 0.86 * pk]) });
+            }
+            let pct = format!("{}%", (kk * 100.0).round() as i32);
+            let f = self.th.semi();
+            let tcol = if kk > 0.55 { self.th.on_accent } else { self.th.text };
+            self.prim(gl, Prim::Text { font: f, px: 13.0 * self.s, x: tx, y: py, s: pct, col: self.fade([tcol[0], tcol[1], tcol[2], pk]), al: Align::Center });
+        }
     }
 
     /// Segmented control; returns true if the selection changed.
@@ -435,10 +474,12 @@ impl Ui {
         let (mx, my, dt, tcol, tsec) = (self.mx, self.my, self.dt, self.th.text, self.th.text2);
         let target = [left + seg * (*sel as f32 + 0.5), py, seg - 6.0 * self.s, ph - 6.0 * self.s];
         let first = !self.w.contains_key(&id);
+        let flat_cfg = !self.th.is_glass();
         let wdg = self.widget(id, px, py);
         if first {
             wdg.rect.snap(target);
         }
+        wdg.rect.set_cfg(if flat_cfg { SpringCfg::new(0.15, 1.0) } else { SpringCfg::new(0.3, 0.62) });
         wdg.rect.set(target);
         wdg.rect.step(dt);
         wdg.it.update(dt, (px, py), (mx, my), hover, held);

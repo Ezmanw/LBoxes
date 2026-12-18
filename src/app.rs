@@ -60,6 +60,8 @@ pub struct ShotCfg {
     pub colors: Option<[Option<usize>; 3]>,
     /// headless touch test: tap the middle of the first free edge (finger down, then up on a later frame)
     pub tap: bool,
+    /// headless: press and hold a widget (id, x offset in px from its centre) from frame 1 on
+    pub hold: Option<(String, f32)>,
 }
 
 pub struct App {
@@ -89,7 +91,6 @@ pub struct App {
     rdrag: Option<(f32, f32)>,
     touch: bool,
     par: Spring2,
-    bubbles: Vec<[f32; 6]>,
     shot: ShotCfg,
     frame: u32,
     fb: (u32, u32),
@@ -160,7 +161,6 @@ impl App {
             rdrag: None,
             touch: false,
             par: Spring2::new(0.0, 0.0, SpringCfg::new(0.8, 0.8)),
-            bubbles: vec![],
             shot,
             frame: 0,
             fb: (0, 0),
@@ -256,7 +256,6 @@ impl App {
             edge_down: None,
         });
         self.over_a.snap(0.0);
-        self.bubbles.clear();
         self.scene = Scene::Game;
     }
 
@@ -313,7 +312,10 @@ impl App {
         self.par.step(dt);
         self.menu_a.set(if self.scene == Scene::Menu { 1.0 } else { 0.0 });
         self.game_a.set(if self.scene == Scene::Game { 1.0 } else { 0.0 });
+        // Liquid Glass bounces; the other design systems ease without overshoot.
+        let bouncy = self.ui.th.is_glass();
         for s in [&mut self.menu_a, &mut self.game_a, &mut self.setup_a, &mut self.over_a, &mut self.settings_a] {
+            s.cfg = if bouncy { SpringCfg::new(0.4, 0.68) } else { SpringCfg::new(0.22, 1.0) };
             s.step(dt);
         }
         // hero loop
@@ -342,14 +344,6 @@ impl App {
         }
         let hg = self.hero_geom();
         self.hero.update(dt, hg, grav, None);
-        // bubbles
-        for b in self.bubbles.iter_mut() {
-            b[0] += b[2] * dt;
-            b[1] += b[3] * dt;
-            b[3] -= 12.0 * dt;
-            b[5] -= dt;
-        }
-        self.bubbles.retain(|b| b[5] > 0.0);
     }
 
     fn hero_geom(&self) -> Geom {
@@ -399,11 +393,6 @@ impl App {
         self.ui.ox = 0.0;
         self.ui.oy = 0.0;
         self.ui.a = 1.0;
-        for b in self.bubbles.clone() {
-            let a = (b[5] / 2.0).clamp(0.0, 1.0);
-            let m = th.mat;
-            self.ui.glass(3, Glass::new(Shape::circle(b[0], b[1], b[4] * s), m.with_magnify(1.2)).opacity(a));
-        }
     }
 
     fn panel(&mut self, layer: usize, cx: f32, cy: f32, w: f32, h: f32, a: f32) {
@@ -645,11 +634,6 @@ impl App {
                 g.over_timer += dt;
                 if g.over_timer > 1.1 && self.over_a.target < 0.5 {
                     self.over_a.set(1.0);
-                    for _ in 0..28 {
-                        let (fw, fh) = (self.fb.0 as f32, self.fb.1 as f32);
-                        let rng = &mut self.rng;
-                        self.bubbles.push([rng.f() * fw, fh + 30.0, (rng.f() - 0.5) * 60.0, -(220.0 + rng.f() * 360.0) * 1.2, 6.0 + rng.f() * 16.0, 1.5 + rng.f() * 2.0]);
-                    }
                 }
             }
         }
@@ -887,6 +871,15 @@ impl EventHandler for App {
                 }
             }
         }
+        if let Some((name, dx)) = self.shot.hold.clone() {
+            if self.frame == 1 {
+                if let Some(w) = self.ui.w.get(&hid(&name)) {
+                    let (x, y) = w.it.pos.pos();
+                    self.mouse_motion_event(x + dx, y);
+                    self.mouse_button_down_event(MouseButton::Left, x + dx, y);
+                }
+            }
+        }
         if self.shot.tap && self.game.is_some() && (self.frame == 1 || self.frame == 2) {
             let (wu, hu) = (self.fb.0 as f32 / self.ui.s, self.fb.1 as f32 / self.ui.s);
             let (rows, cols) = {
@@ -914,7 +907,7 @@ impl EventHandler for App {
             println!("TAP: moves after  = {}", self.game.as_ref().map(|g| g.view.board.history.len()).unwrap_or(0));
         }
         if let Some(p) = self.shot.path.clone() {
-            if self.frame == if self.shot.tap { 6 } else { 3 } {
+            if self.frame == if self.shot.tap || self.shot.hold.is_some() { 12 } else { 3 } {
                 let (w, h, px) = self.r.read_pixels(&mut *self.ctx);
                 #[cfg(not(target_arch = "wasm32"))]
                 lglass::save_png(&p, w, h, &px).expect("png");

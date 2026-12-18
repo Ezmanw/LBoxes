@@ -22,6 +22,12 @@ fn parse_args() -> app::ShotCfg {
     cfg.sheet = get("--sheet").unwrap_or_default();
     cfg.light = a.iter().any(|s| s == "--light");
     cfg.tap = a.iter().any(|s| s == "--tap");
+    if let Some(h) = get("--hold") {
+        let mut it = h.split(',');
+        if let (Some(n), Some(dx)) = (it.next(), it.next().and_then(|x| x.parse::<f32>().ok())) {
+            cfg.hold = Some((n.to_string(), dx));
+        }
+    }
     cfg.theme = get("--theme").and_then(|t| match t.as_str() {
         "apple" | "glass" => Some(lglass::Platform::Apple),
         "fluent" => Some(lglass::Platform::Fluent),
